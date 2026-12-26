@@ -1,0 +1,6 @@
+{
+  "name": "الصحبة الصالحة",
+  "description": "تطبيق ديني تفاعلي للتذكير بالصلاة، الورد القرآني، الأذكار، السبحة الإلكترونية، المسابقات، ومجموعات الصحبة الصالحة والختمة الجماعية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

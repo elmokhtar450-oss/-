@@ -1,0 +1,255 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "sohba_prefs")
+
+data class UserPrefsState(
+    val isLoggedIn: Boolean = false,
+    val showWelcomeAfterLogin: Boolean = false,
+    val userPhoneOrEmail: String = "",
+    val activeAdminName: String = "",
+    val userName: String = "المستخدم الصالح",
+    val userBio: String = "أحب الثبات على الصلاة ورفقة الخير",
+    val avatarIndex: Int = 0,
+    val totalXp: Int = 340,
+    val weeklyXp: Int = 185,
+    val streakDays: Int = 5,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val fontScale: Float = 1f,
+    val highContrast: Boolean = false,
+    val hideFromLeaderboard: Boolean = false,
+    val cityId: String = "cairo",
+    val useGps: Boolean = false,
+    val gpsLat: Double = 30.0444,
+    val gpsLon: Double = 31.2357,
+    val gpsLabel: String = "",
+    val calculationMethod: String = "egypt",
+    val preAdhanMinutes: Int = 10,
+    val selectedMuadhinId: String = "makkah",
+    val fullAdhan: Boolean = true,
+    val prayerNotificationsEnabled: Boolean = true,
+    val adhkarRemindersEnabled: Boolean = true,
+    val fastingRemindersEnabled: Boolean = true,
+    val selectedReciterId: String = "alafasy",
+    val khatmahTargetDays: Int = 30,
+    val khatmahPagesRead: Int = 24,
+    val tasbihLifetimeCount: Int = 462,
+    val tasbihSoundEnabled: Boolean = false,
+    val tasbihHapticsEnabled: Boolean = true
+)
+
+class UserPreferences(private val context: Context) {
+    private object Keys {
+        val IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
+        val SHOW_WELCOME = booleanPreferencesKey("show_welcome")
+        val PHONE_OR_EMAIL = stringPreferencesKey("phone_or_email")
+        val ACTIVE_ADMIN_NAME = stringPreferencesKey("active_admin_name")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val USER_BIO = stringPreferencesKey("user_bio")
+        val AVATAR_INDEX = intPreferencesKey("avatar_index")
+        val TOTAL_XP = intPreferencesKey("total_xp")
+        val WEEKLY_XP = intPreferencesKey("weekly_xp")
+        val STREAK_DAYS = intPreferencesKey("streak_days")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val FONT_SCALE = floatPreferencesKey("font_scale")
+        val HIGH_CONTRAST = booleanPreferencesKey("high_contrast")
+        val HIDE_FROM_LEADERBOARD = booleanPreferencesKey("hide_from_leaderboard")
+        val CITY_ID = stringPreferencesKey("city_id")
+        val USE_GPS = booleanPreferencesKey("use_gps")
+        val GPS_LAT = doublePreferencesKey("gps_lat")
+        val GPS_LON = doublePreferencesKey("gps_lon")
+        val GPS_LABEL = stringPreferencesKey("gps_label")
+        val CALC_METHOD = stringPreferencesKey("calc_method")
+        val PRE_ADHAN_MIN = intPreferencesKey("pre_adhan_min")
+        val MUADHIN_ID = stringPreferencesKey("muadhin_id")
+        val FULL_ADHAN = booleanPreferencesKey("full_adhan")
+        val PRAYER_NOTIF = booleanPreferencesKey("prayer_notif")
+        val ADHKAR_REM = booleanPreferencesKey("adhkar_rem")
+        val FASTING_REM = booleanPreferencesKey("fasting_rem")
+        val RECITER_ID = stringPreferencesKey("reciter_id")
+        val KHATMAH_DAYS = intPreferencesKey("khatmah_days")
+        val KHATMAH_PAGES = intPreferencesKey("khatmah_pages")
+        val TASBIH_TOTAL = intPreferencesKey("tasbih_total")
+        val TASBIH_SOUND = booleanPreferencesKey("tasbih_sound")
+        val TASBIH_HAPTICS = booleanPreferencesKey("tasbih_haptics")
+    }
+
+    val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
+        UserPrefsState(
+            isLoggedIn = p[Keys.IS_LOGGED_IN] ?: false,
+            showWelcomeAfterLogin = p[Keys.SHOW_WELCOME] ?: false,
+            userPhoneOrEmail = p[Keys.PHONE_OR_EMAIL] ?: "",
+            activeAdminName = p[Keys.ACTIVE_ADMIN_NAME] ?: "",
+            userName = p[Keys.USER_NAME] ?: "المستخدم الصالح",
+            userBio = p[Keys.USER_BIO] ?: "أحب الثبات على الصلاة ورفقة الخير",
+            avatarIndex = p[Keys.AVATAR_INDEX] ?: 0,
+            totalXp = p[Keys.TOTAL_XP] ?: 340,
+            weeklyXp = p[Keys.WEEKLY_XP] ?: 185,
+            streakDays = p[Keys.STREAK_DAYS] ?: 5,
+            themeMode = runCatching { ThemeMode.valueOf(p[Keys.THEME_MODE] ?: "SYSTEM") }
+                .getOrDefault(ThemeMode.SYSTEM),
+            fontScale = p[Keys.FONT_SCALE] ?: 1f,
+            highContrast = p[Keys.HIGH_CONTRAST] ?: false,
+            hideFromLeaderboard = p[Keys.HIDE_FROM_LEADERBOARD] ?: false,
+            cityId = p[Keys.CITY_ID] ?: "cairo",
+            useGps = p[Keys.USE_GPS] ?: false,
+            gpsLat = p[Keys.GPS_LAT] ?: 30.0444,
+            gpsLon = p[Keys.GPS_LON] ?: 31.2357,
+            gpsLabel = p[Keys.GPS_LABEL] ?: "",
+            calculationMethod = p[Keys.CALC_METHOD] ?: "egypt",
+            preAdhanMinutes = p[Keys.PRE_ADHAN_MIN] ?: 10,
+            selectedMuadhinId = p[Keys.MUADHIN_ID] ?: "makkah",
+            fullAdhan = p[Keys.FULL_ADHAN] ?: true,
+            prayerNotificationsEnabled = p[Keys.PRAYER_NOTIF] ?: true,
+            adhkarRemindersEnabled = p[Keys.ADHKAR_REM] ?: true,
+            fastingRemindersEnabled = p[Keys.FASTING_REM] ?: true,
+            selectedReciterId = p[Keys.RECITER_ID] ?: "alafasy",
+            khatmahTargetDays = p[Keys.KHATMAH_DAYS] ?: 30,
+            khatmahPagesRead = p[Keys.KHATMAH_PAGES] ?: 24,
+            tasbihLifetimeCount = p[Keys.TASBIH_TOTAL] ?: 462,
+            tasbihSoundEnabled = p[Keys.TASBIH_SOUND] ?: false,
+            tasbihHapticsEnabled = p[Keys.TASBIH_HAPTICS] ?: true
+        )
+    }
+
+    suspend fun completeLogin(name: String, phoneOrEmail: String, cityId: String, avatarIndex: Int) {
+        context.dataStore.edit { p ->
+            p[Keys.IS_LOGGED_IN] = true
+            p[Keys.SHOW_WELCOME] = true
+            p[Keys.USER_NAME] = name.trim().ifEmpty { "المستخدم الصالح" }
+            p[Keys.PHONE_OR_EMAIL] = phoneOrEmail.trim()
+            p[Keys.CITY_ID] = cityId
+            p[Keys.AVATAR_INDEX] = avatarIndex
+        }
+    }
+
+    suspend fun logout() {
+        context.dataStore.edit { p ->
+            p[Keys.IS_LOGGED_IN] = false
+            p[Keys.SHOW_WELCOME] = false
+            p[Keys.ACTIVE_ADMIN_NAME] = ""
+        }
+    }
+
+    suspend fun dismissWelcome() {
+        context.dataStore.edit { it[Keys.SHOW_WELCOME] = false }
+    }
+
+    suspend fun setActiveAdminName(name: String) {
+        context.dataStore.edit { it[Keys.ACTIVE_ADMIN_NAME] = name.trim() }
+    }
+
+    suspend fun setUserXp(totalXp: Int) {
+        context.dataStore.edit { p ->
+            p[Keys.TOTAL_XP] = totalXp.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun addXp(delta: Int) {
+        context.dataStore.edit { p ->
+            val currentTotal = p[Keys.TOTAL_XP] ?: 340
+            val currentWeekly = p[Keys.WEEKLY_XP] ?: 185
+            p[Keys.TOTAL_XP] = (currentTotal + delta).coerceAtLeast(0)
+            p[Keys.WEEKLY_XP] = (currentWeekly + delta).coerceAtLeast(0)
+        }
+    }
+
+    suspend fun updateProfile(name: String, bio: String, avatarIndex: Int) {
+        context.dataStore.edit { p ->
+            p[Keys.USER_NAME] = name.trim().ifEmpty { "المستخدم الصالح" }
+            p[Keys.USER_BIO] = bio.trim()
+            p[Keys.AVATAR_INDEX] = avatarIndex
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setFontScale(scale: Float) {
+        context.dataStore.edit { it[Keys.FONT_SCALE] = scale }
+    }
+
+    suspend fun setHighContrast(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIGH_CONTRAST] = enabled }
+    }
+
+    suspend fun setHideFromLeaderboard(hidden: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_FROM_LEADERBOARD] = hidden }
+    }
+
+    suspend fun setCity(cityId: String) {
+        context.dataStore.edit {
+            it[Keys.CITY_ID] = cityId
+            it[Keys.USE_GPS] = false
+        }
+    }
+
+    suspend fun setGpsLocation(lat: Double, lon: Double, label: String) {
+        context.dataStore.edit {
+            it[Keys.USE_GPS] = true
+            it[Keys.GPS_LAT] = lat
+            it[Keys.GPS_LON] = lon
+            it[Keys.GPS_LABEL] = label
+        }
+    }
+
+    suspend fun setCalculationMethod(methodKey: String) {
+        context.dataStore.edit { it[Keys.CALC_METHOD] = methodKey }
+    }
+
+    suspend fun setPreAdhanMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.PRE_ADHAN_MIN] = minutes }
+    }
+
+    suspend fun setMuadhin(muadhinId: String) {
+        context.dataStore.edit { it[Keys.MUADHIN_ID] = muadhinId }
+    }
+
+    suspend fun setFullAdhan(full: Boolean) {
+        context.dataStore.edit { it[Keys.FULL_ADHAN] = full }
+    }
+
+    suspend fun setNotificationPrefs(prayer: Boolean, adhkar: Boolean, fasting: Boolean) {
+        context.dataStore.edit {
+            it[Keys.PRAYER_NOTIF] = prayer
+            it[Keys.ADHKAR_REM] = adhkar
+            it[Keys.FASTING_REM] = fasting
+        }
+    }
+
+    suspend fun setReciter(reciterId: String) {
+        context.dataStore.edit { it[Keys.RECITER_ID] = reciterId }
+    }
+
+    suspend fun updateKhatmah(targetDays: Int, pagesRead: Int) {
+        context.dataStore.edit {
+            it[Keys.KHATMAH_DAYS] = targetDays.coerceIn(7, 365)
+            it[Keys.KHATMAH_PAGES] = pagesRead.coerceIn(0, 604)
+        }
+    }
+
+    suspend fun incrementTasbihTotal() {
+        context.dataStore.edit {
+            it[Keys.TASBIH_TOTAL] = (it[Keys.TASBIH_TOTAL] ?: 462) + 1
+        }
+    }
+
+    suspend fun setTasbihFeedback(sound: Boolean, haptics: Boolean) {
+        context.dataStore.edit {
+            it[Keys.TASBIH_SOUND] = sound
+            it[Keys.TASBIH_HAPTICS] = haptics
+        }
+    }
+}

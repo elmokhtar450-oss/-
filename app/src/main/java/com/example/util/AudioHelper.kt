@@ -1,0 +1,348 @@
+package com.example.util
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.ToneGenerator
+import android.os.Build
+import android.speech.tts.TextToSpeech
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+data class AudioPlaybackState(
+    val isPlaying: Boolean = false,
+    val isPaused: Boolean = false,
+    val isPreparing: Boolean = false,
+    val activeKey: String? = null,
+    val title: String = "",
+    val statusNote: String? = null,
+    val positionMs: Int = 0,
+    val durationMs: Int = 0,
+    val isError: Boolean = false
+)
+
+class AudioHelper(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var mediaPlayer: MediaPlayer? = null
+    private var progressJob: Job? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+
+    private val toneGenerator by lazy {
+        runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60) }.getOrNull()
+    }
+
+    private val _state = MutableStateFlow(AudioPlaybackState())
+    val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> stop()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pause()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                runCatching { mediaPlayer?.setVolume(0.25f, 0.25f) }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                runCatching { mediaPlayer?.setVolume(1f, 1f) }
+            }
+        }
+    }
+
+    init {
+        runCatching {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    val res = tts?.setLanguage(Locale("ar"))
+                    ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
+                }
+            }
+        }
+    }
+
+    fun playStream(key: String, url: String, title: String, fallbackUrl: String? = null) {
+        val current = _state.value
+        if (current.activeKey == key) {
+            when {
+                current.isPlaying -> { pause(); return }
+                current.isPaused -> { resume(); return }
+                current.isPreparing -> { stop(); return }
+            }
+        }
+        stop()
+        startStreamAttempt(key, url, title, fallbackUrl, isFallback = false)
+    }
+
+    private fun startStreamAttempt(
+        key: String,
+        url: String,
+        title: String,
+        fallbackUrl: String?,
+        isFallback: Boolean
+    ) {
+        _state.value = AudioPlaybackState(
+            isPlaying = false,
+            isPaused = false,
+            isPreparing = true,
+            activeKey = key,
+            title = title,
+            statusNote = if (isFallback) "جارٍ الاتصال بالسيرفر البديل..." else "جارٍ التحميل والتشغيل...",
+            isError = false
+        )
+
+        requestAudioFocus()
+
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                setDataSource(url)
+                setOnPreparedListener { player ->
+                    runCatching {
+                        player.start()
+                        _state.value = AudioPlaybackState(
+                            isPlaying = true,
+                            isPaused = false,
+                            isPreparing = false,
+                            activeKey = key,
+                            title = title,
+                            statusNote = "يتم التشغيل الآن",
+                            positionMs = player.currentPosition,
+                            durationMs = player.duration.coerceAtLeast(0),
+                            isError = false
+                        )
+                        startProgressUpdates()
+                    }.onFailure {
+                        handleStreamFailure(key, title, fallbackUrl, isFallback, "تعذر بدء الصوت")
+                    }
+                }
+                setOnBufferingUpdateListener { _, _ -> }
+                setOnInfoListener { _, what, _ ->
+                    when (what) {
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                            _state.value = _state.value.copy(statusNote = "جارٍ التخزين المؤقت...")
+                        }
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                            if (_state.value.isPlaying) {
+                                _state.value = _state.value.copy(statusNote = "يتم التشغيل الآن")
+                            }
+                        }
+                    }
+                    false
+                }
+                setOnCompletionListener {
+                    stop()
+                }
+                setOnErrorListener { _, _, _ ->
+                    handleStreamFailure(
+                        key,
+                        title,
+                        fallbackUrl,
+                        isFallback,
+                        "تعذر تشغيل الصوت — تأكد من الاتصال بالإنترنت"
+                    )
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        }.onFailure {
+            handleStreamFailure(
+                key,
+                title,
+                fallbackUrl,
+                isFallback,
+                "تعذر فتح رابط الصوت حالياً"
+            )
+        }
+    }
+
+    private fun handleStreamFailure(
+        key: String,
+        title: String,
+        fallbackUrl: String?,
+        wasFallback: Boolean,
+        errorMessage: String
+    ) {
+        releasePlayer()
+        if (!wasFallback && !fallbackUrl.isNullOrBlank()) {
+            startStreamAttempt(key, fallbackUrl, title, null, isFallback = true)
+            return
+        }
+        abandonAudioFocus()
+        _state.value = AudioPlaybackState(
+            isPlaying = false,
+            isPaused = false,
+            isPreparing = false,
+            activeKey = null,
+            title = title,
+            statusNote = errorMessage,
+            isError = true
+        )
+    }
+
+    fun pause() {
+        val mp = mediaPlayer ?: return
+        runCatching {
+            if (mp.isPlaying) {
+                mp.pause()
+                progressJob?.cancel()
+                _state.value = _state.value.copy(
+                    isPlaying = false,
+                    isPaused = true,
+                    statusNote = "متوقف مؤقتاً"
+                )
+            }
+        }
+    }
+
+    fun resume() {
+        val mp = mediaPlayer ?: return
+        runCatching {
+            requestAudioFocus()
+            mp.start()
+            _state.value = _state.value.copy(
+                isPlaying = true,
+                isPaused = false,
+                statusNote = "يتم التشغيل الآن"
+            )
+            startProgressUpdates()
+        }
+    }
+
+    fun seekTo(positionMs: Int) {
+        runCatching {
+            mediaPlayer?.seekTo(positionMs.coerceAtLeast(0))
+            _state.value = _state.value.copy(positionMs = positionMs.coerceAtLeast(0))
+        }
+    }
+
+    private fun startProgressUpdates() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (true) {
+                val mp = mediaPlayer ?: break
+                runCatching {
+                    if (mp.isPlaying) {
+                        _state.value = _state.value.copy(
+                            positionMs = mp.currentPosition,
+                            durationMs = mp.duration.coerceAtLeast(0)
+                        )
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    fun speakArabic(text: String) {
+        stop()
+        if (ttsReady) {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "dhikr_${System.currentTimeMillis()}")
+            _state.value = AudioPlaybackState(
+                isPlaying = false,
+                activeKey = null,
+                title = "قراءة صوتية",
+                statusNote = "جارٍ قراءة الذكر صوتياً..."
+            )
+        } else {
+            playGentleChime()
+            _state.value = AudioPlaybackState(
+                statusNote = "صوت القراءة العربية غير مثبّت على الجهاز — تم تشغيل تنبيه صوتي"
+            )
+        }
+    }
+
+    fun playGentleChime() {
+        runCatching {
+            toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 120)
+        }
+    }
+
+    fun stop() {
+        progressJob?.cancel()
+        runCatching { tts?.stop() }
+        releasePlayer()
+        abandonAudioFocus()
+        _state.value = AudioPlaybackState()
+    }
+
+    private fun releasePlayer() {
+        runCatching {
+            mediaPlayer?.setOnPreparedListener(null)
+            mediaPlayer?.setOnErrorListener(null)
+            mediaPlayer?.setOnCompletionListener(null)
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+    }
+
+    private fun requestAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                    .also { focusRequest = it }
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(focusChangeListener)
+            }
+        }
+    }
+
+    fun release() {
+        stop()
+        runCatching {
+            tts?.shutdown()
+            toneGenerator?.release()
+        }
+    }
+
+    companion object {
+        fun formatTimeMs(ms: Int): String {
+            val totalSec = (ms / 1000).coerceAtLeast(0)
+            val m = totalSec / 60
+            val s = totalSec % 60
+            return String.format(Locale.US, "%02d:%02d", m, s)
+        }
+    }
+}

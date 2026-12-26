@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">الصحبة الصالحة</string>
+    <string name="nav_prayers">الصلاة</string>
+    <string name="nav_quran">القرآن</string>
+    <string name="nav_adhkar">الأذكار</string>
+    <string name="nav_sohba">الصحبة</string>
+    <string name="nav_profile">حسابي</string>
+    <string name="prayer_channel_name">تذكيرات الصلاة والأذان</string>
+    <string name="prayer_channel_desc">إشعارات مواقيت الصلاة والتذكير قبل الأذان</string>
+    <string name="sohba_channel_name">نكزات الصحبة والأذكار</string>
+    <string name="sohba_channel_desc">تذكيرات الأصدقاء بالصلاة وأذكار الصباح والمساء</string>
+    <string name="local_mode_badge">وضع محلي محفوظ على الجهاز</string>
+    <string name="share_daily_card_title">مشاركة بطاقة اليوم</string>
+</resources>
