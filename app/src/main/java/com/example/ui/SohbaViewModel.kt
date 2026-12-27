@@ -134,6 +134,9 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     private val _requestedSohbaSection = MutableStateFlow<Int?>(null)
     val requestedSohbaSection: StateFlow<Int?> = _requestedSohbaSection.asStateFlow()
 
+    private val _requestedQuranTarget = MutableStateFlow<Pair<Int, Int>?>(null)
+    val requestedQuranTarget: StateFlow<Pair<Int, Int>?> = _requestedQuranTarget.asStateFlow()
+
     val schedule: StateFlow<PrayerSchedule> = combine(prefs, _tick) { p, _ ->
         val city = CityPresets.firstOrNull { it.id == p.cityId } ?: CityPresets.first()
         val lat = if (p.useGps) p.gpsLat else city.lat
@@ -162,12 +165,127 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         )
     )
 
+    private val _activeCustomWirdMode = MutableStateFlow(false)
+    val activeCustomWirdMode: StateFlow<Boolean> = _activeCustomWirdMode.asStateFlow()
+
+    private var lastAutoAdhanKey: String = ""
+
     init {
         viewModelScope.launch {
             while (true) {
                 delay(1000L)
                 _tick.value = System.currentTimeMillis()
+                checkAndTriggerForegroundAdhan()
             }
+        }
+        viewModelScope.launch {
+            // Keep exact Adhan alarms synced whenever city, method, muadhin, or prayer notif toggle changes
+            prefs.map { Triple(it.cityId, it.calculationMethod, it.selectedMuadhinId to it.prayerNotificationsEnabled) }
+                .distinctUntilChanged()
+                .collect {
+                    if (prefs.value.prayerNotificationsEnabled) {
+                        scheduleAllExactAdhanAlarms()
+                    }
+                }
+        }
+    }
+
+    private fun checkAndTriggerForegroundAdhan() {
+        val p = prefs.value
+        if (!p.prayerNotificationsEnabled) return
+        val sched = schedule.value
+        val nowCal = Calendar.getInstance()
+        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        val today = repo.todayKey()
+
+        for (prayer in PrayerType.entries.filter { it.isTrackable }) {
+            val prayerMin = sched.timesMinutes[prayer] ?: continue
+            if (nowMin == prayerMin) {
+                val triggerKey = "${today}_${prayer.key}"
+                if (lastAutoAdhanKey != triggerKey) {
+                    lastAutoAdhanKey = triggerKey
+                    val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
+                        ?: SeedData.muadhins.first()
+                    val fallback = if (muadhin.id == "makkah") {
+                        "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+                    } else {
+                        "https://cdn.aladhan.com/audio/adhans/a1.mp3"
+                    }
+                    audio.playStream("adhan_${muadhin.id}_${prayer.key}", muadhin.sampleUrl, "أذان ${prayer.labelAr} • ${muadhin.nameAr}", fallback)
+                    ReminderNotifier.showNotification(
+                        app,
+                        ReminderNotifier.CHANNEL_PRAYER,
+                        5100 + prayer.ordinal,
+                        "حان الآن أذان ${prayer.labelAr}",
+                        "حيَّ على الصلاة • حيَّ على الفلاح 🤍"
+                    )
+                    _toastMessage.value = "حان الآن موعد أذان ${prayer.labelAr} 🕌"
+                    // Re-schedule tomorrow's alarm for this prayer
+                    scheduleAllExactAdhanAlarms()
+                }
+                break
+            }
+        }
+    }
+
+    fun scheduleAllExactAdhanAlarms() {
+        val p = prefs.value
+        val sched = schedule.value
+        val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
+            ?: SeedData.muadhins.first()
+        val fallback = if (muadhin.id == "makkah") {
+            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+        } else {
+            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
+        }
+        val nowCal = Calendar.getInstance()
+        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, prayer ->
+            val prayerMin = sched.timesMinutes[prayer] ?: return@forEachIndexed
+            val targetCal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, prayerMin / 60)
+                set(Calendar.MINUTE, prayerMin % 60)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (prayerMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
+            }
+            ReminderNotifier.scheduleExactAdhanAlarm(
+                context = app,
+                requestCode = 6000 + idx,
+                triggerAtMillis = targetCal.timeInMillis,
+                prayerLabel = prayer.labelAr,
+                adhanUrl = muadhin.sampleUrl,
+                fallbackUrl = fallback
+            )
+        }
+    }
+
+    fun setCustomWird(startSurah: Int, pagesCount: Int) {
+        viewModelScope.launch {
+            repo.prefs.setCustomWird(startSurah, pagesCount)
+            val sName = QuranCatalog.allSurahs.firstOrNull { it.number == startSurah }?.nameAr ?: "الفاتحة"
+            _toastMessage.value = "تم تحديد وردك اليومي: $pagesCount صفحة بدءاً من سورة $sName 🤍"
+        }
+    }
+
+    fun openCustomWird() {
+        _activeCustomWirdMode.value = true
+        openQuranAt(prefs.value.wirdStartSurah, 1)
+    }
+
+    fun clearActiveCustomWirdMode() {
+        _activeCustomWirdMode.value = false
+    }
+
+    fun completeTodayCustomWird() {
+        viewModelScope.launch {
+            val p = prefs.value
+            val today = repo.todayKey()
+            repo.addKhatmahPages(p.khatmahTargetDays, p.khatmahPagesRead, p.wirdPagesCount)
+            repo.prefs.setWirdCompletedDate(today)
+            _activeCustomWirdMode.value = false
+            audio.playGentleChime()
+            _toastMessage.value = "تقبل الله! أتممت وردك اليومي (${p.wirdPagesCount} صفحات) ✓"
         }
     }
 
@@ -198,6 +316,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         viewModelScope.launch {
+            com.example.data.cloud.CloudAuthHelper.signOutCloud(app)
             repo.prefs.logout()
             _subScreen.value = SubScreen.None
         }
@@ -248,6 +367,18 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun consumeRequestedSohbaSection() { _requestedSohbaSection.value = null }
+
+    fun openQuranAt(surahNumber: Int, ayahNumber: Int) {
+        _requestedQuranTarget.value = surahNumber to ayahNumber
+        selectTab(MainTab.QURAN)
+    }
+
+    fun consumeRequestedQuranTarget() { _requestedQuranTarget.value = null }
+
+    fun logPrayerByKey(prayerKey: String) {
+        val type = PrayerType.entries.firstOrNull { it.key == prayerKey && it.isTrackable } ?: return
+        logPrayer(type, PrayerStatus.ON_TIME)
+    }
 
     fun openQibla() { _subScreen.value = SubScreen.Qibla }
     fun closeSubScreen() { _subScreen.value = SubScreen.None }
@@ -435,7 +566,12 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewAdhan(muadhin: MuadhinInfo) {
-        audio.playStream("adhan_${muadhin.id}", muadhin.sampleUrl, "أذان: ${muadhin.nameAr}")
+        val fallback = if (muadhin.id == "makkah") {
+            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+        } else {
+            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
+        }
+        audio.playStream("adhan_${muadhin.id}", muadhin.sampleUrl, "أذان: ${muadhin.nameAr}", fallback)
     }
 
     fun toggleRecitation(reciter: ReciterInfo, surah: SurahMeta) {
@@ -467,14 +603,15 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             "اقترب وقت صلاة ${next.labelAr}",
             "متبقي $preMin دقائق على أذان ${next.labelAr} — استعد للصلاة في الجماعة"
         )
+        scheduleAllExactAdhanAlarms()
         ReminderNotifier.showNotification(
             app,
             ReminderNotifier.CHANNEL_PRAYER,
             1002,
-            "تم تفعيل التذكير بصلاة ${next.labelAr}",
-            "سنذكّرك قبل أذان ${next.labelAr} بـ $preMin دقائق إن شاء الله"
+            "تم تفعيل الأذان التلقائي والتذكير بصلاة ${next.labelAr}",
+            "سيؤذن تلقائياً في وقت كل صلاة ويذكّرك قبلها بـ $preMin دقائق إن شاء الله"
         )
-        _toastMessage.value = "تم تفعيل إشعار التذكير لصلاة ${next.labelAr}"
+        _toastMessage.value = "تم تفعيل الأذان التلقائي والتذكير لصلاة ${next.labelAr} 🕌"
     }
 
     fun todayKey(): String = repo.todayKey()
@@ -516,14 +653,15 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             )
             scheduledCount++
         }
+        scheduleAllExactAdhanAlarms()
         ReminderNotifier.showNotification(
             app,
             ReminderNotifier.CHANNEL_PRAYER,
             1199,
-            "تم تفعيل تذكير الصلوات الخمس",
-            "سنذكّرك قبل كل صلاة بـ $preMin دقائق بإذن الله ($scheduledCount صلوات مجدولة)"
+            "تم تفعيل الأذان والتذكير للصلوات الخمس",
+            "سيؤذن تلقائياً في وقت كل صلاة ويذكّرك قبلها بـ $preMin دقائق ($scheduledCount صلوات مجدولة)"
         )
-        _toastMessage.value = "تم تفعيل التذكير قبل كل صلاة بـ $preMin دقائق"
+        _toastMessage.value = "تم تفعيل الأذان التلقائي والتذكير قبل كل صلاة بـ $preMin دقائق"
     }
 
     fun scheduleMonThuFastingReminder() {

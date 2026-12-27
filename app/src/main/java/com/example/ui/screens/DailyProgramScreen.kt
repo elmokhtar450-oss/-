@@ -297,10 +297,99 @@ fun DailyProgramScreen(
                                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
                                 )
                                 Text("المقترح اليومي: حوالي $dailyPages صفحات يومياً", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { vm.addKhatmahPages(2) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("+ صفحتين") }
-                                    FilledTonalButton(onClick = { vm.addKhatmahPages(4) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("+ ٤ صفحات") }
-                                    OutlinedButton(onClick = { vm.selectTab(MainTab.QURAN) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("المصحف") }
+                                val selectedWirdSurah = com.example.data.local.QuranCatalog.allSurahs.firstOrNull { it.number == prefs.wirdStartSurah }
+                                    ?: com.example.data.local.QuranCatalog.allSurahs.first()
+                                var showSurahPicker by remember { mutableStateOf(false) }
+                                val wirdDoneToday = prefs.wirdCompletedDate == todayKey
+
+                                HorizontalDivider()
+                                Text(
+                                    "حدّد وردك اليومي بنفسك",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { showSurahPicker = true },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("من سورة ${selectedWirdSurah.nameAr}")
+                                    }
+                                    if (wirdDoneToday) {
+                                        PillTag("أتممت اليوم ✓", containerColor = MosqueEmerald, contentColor = Color.White)
+                                    }
+                                }
+                                Text("اختر عدد الصفحات:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(listOf(1, 2, 4, 5, 10, 20), key = { "wpg_$it" }) { pgs ->
+                                        FilterChip(
+                                            selected = prefs.wirdPagesCount == pgs,
+                                            onClick = { vm.setCustomWird(prefs.wirdStartSurah, pgs) },
+                                            label = { Text(if (pgs == 20) "جزء (٢٠ ص)" else "$pgs ص") },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = { vm.openCustomWird() },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("start_custom_wird_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("ابدأ وردي الآن (${prefs.wirdPagesCount} ص من ${selectedWirdSurah.nameAr})")
+                                }
+
+                                if (showSurahPicker) {
+                                    var sQuery by remember { mutableStateOf("") }
+                                    val matches = remember(sQuery) {
+                                        com.example.data.local.QuranCatalog.allSurahs.filter {
+                                            sQuery.isBlank() || it.nameAr.contains(sQuery.trim()) || it.number.toString() == sQuery.trim()
+                                        }
+                                    }
+                                    AlertDialog(
+                                        onDismissRequest = { showSurahPicker = false },
+                                        title = { Text("اختر السورة لبداية وردك") },
+                                        text = {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedTextField(
+                                                    value = sQuery,
+                                                    onValueChange = { sQuery = it },
+                                                    label = { Text("ابحث باسم السورة") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                                LazyColumn(modifier = Modifier.height(260.dp)) {
+                                                    items(matches, key = { "wpick_${it.number}" }) { s ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable {
+                                                                    vm.setCustomWird(s.number, prefs.wirdPagesCount)
+                                                                    showSurahPicker = false
+                                                                }
+                                                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Text("${s.number}. سورة ${s.nameAr}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                            Text("جزء ${s.juzStart}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        confirmButton = {
+                                            TextButton(onClick = { showSurahPicker = false }) { Text("إغلاق") }
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -344,7 +433,8 @@ fun DailyProgramScreen(
                             onCopied = { vm.showToast("تم نسخ الحديث الشريف") },
                             primaryLabel = if (post.isCompleted) "قرأت الحديث ✓" else "تمت القراءة (+10 ن)",
                             primaryIcon = Icons.Rounded.Check,
-                            onPrimary = { vm.toggleDailyPostCompleted(post) }
+                            onPrimary = { vm.toggleDailyPostCompleted(post) },
+                            onListen = { vm.speakDhikr("${post.content} ، ${post.secondaryText}") }
                         )
                     }
                 }

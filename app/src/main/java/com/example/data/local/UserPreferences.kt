@@ -51,7 +51,10 @@ data class UserPrefsState(
     val baqarahLastTwoReadDate: String = "",
     val fridaySalawatCount: Int = 0,
     val fajrCheckinDate: String = "",
-    val fajrCheckinStatus: String = ""
+    val fajrCheckinStatus: String = "",
+    val wirdStartSurah: Int = 1,
+    val wirdPagesCount: Int = 2,
+    val wirdCompletedDate: String = ""
 )
 
 class UserPreferences(private val context: Context) {
@@ -93,6 +96,9 @@ class UserPreferences(private val context: Context) {
         val FRIDAY_SALAWAT_COUNT = intPreferencesKey("friday_salawat_count")
         val FAJR_CHECKIN_DATE = stringPreferencesKey("fajr_checkin_date")
         val FAJR_CHECKIN_STATUS = stringPreferencesKey("fajr_checkin_status")
+        val WIRD_START_SURAH = intPreferencesKey("wird_start_surah")
+        val WIRD_PAGES_COUNT = intPreferencesKey("wird_pages_count")
+        val WIRD_COMPLETED_DATE = stringPreferencesKey("wird_completed_date")
     }
 
     val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
@@ -134,7 +140,10 @@ class UserPreferences(private val context: Context) {
             baqarahLastTwoReadDate = p[Keys.BAQARAH_READ_DATE] ?: "",
             fridaySalawatCount = p[Keys.FRIDAY_SALAWAT_COUNT] ?: 0,
             fajrCheckinDate = p[Keys.FAJR_CHECKIN_DATE] ?: "",
-            fajrCheckinStatus = p[Keys.FAJR_CHECKIN_STATUS] ?: ""
+            fajrCheckinStatus = p[Keys.FAJR_CHECKIN_STATUS] ?: "",
+            wirdStartSurah = p[Keys.WIRD_START_SURAH] ?: 1,
+            wirdPagesCount = p[Keys.WIRD_PAGES_COUNT] ?: 2,
+            wirdCompletedDate = p[Keys.WIRD_COMPLETED_DATE] ?: ""
         )
     }
 
@@ -168,6 +177,19 @@ class UserPreferences(private val context: Context) {
     suspend fun setUserXp(totalXp: Int) {
         context.dataStore.edit { p ->
             p[Keys.TOTAL_XP] = totalXp.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setCustomWird(startSurah: Int, pagesCount: Int) {
+        context.dataStore.edit { p ->
+            p[Keys.WIRD_START_SURAH] = startSurah.coerceIn(1, 114)
+            p[Keys.WIRD_PAGES_COUNT] = pagesCount.coerceIn(1, 40)
+        }
+    }
+
+    suspend fun setWirdCompletedDate(dateKey: String) {
+        context.dataStore.edit { p ->
+            p[Keys.WIRD_COMPLETED_DATE] = dateKey
         }
     }
 

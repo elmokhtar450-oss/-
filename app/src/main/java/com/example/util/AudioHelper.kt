@@ -64,12 +64,64 @@ class AudioHelper(private val context: Context) {
         runCatching {
             tts = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    val res = tts?.setLanguage(Locale("ar"))
-                    ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
+                    val engine = tts ?: return@TextToSpeech
+                    // Prefer highest-quality Arabic voice available on the device (ar-SA / ar-EG / ar)
+                    val preferredLocales = listOf(Locale("ar", "SA"), Locale("ar", "EG"), Locale("ar"))
+                    var matched = false
+                    for (loc in preferredLocales) {
+                        val res = engine.setLanguage(loc)
+                        if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                            matched = true
+                            break
+                        }
+                    }
+                    if (matched) {
+                        runCatching {
+                            val bestVoice = engine.voices
+                                ?.filter { it.locale.language.equals("ar", ignoreCase = true) }
+                                ?.sortedWith(
+                                    compareByDescending<android.speech.tts.Voice> { it.quality }
+                                        .thenByDescending { it.locale.country.equals("SA", ignoreCase = true) }
+                                        .thenBy { it.isNetworkConnectionRequired }
+                                )
+                                ?.firstOrNull()
+                            if (bestVoice != null) {
+                                engine.voice = bestVoice
+                            }
+                        }
+                        // Calm, dignified speed so Arabic Tashkeel (diacritics) is clearly articulated
+                        engine.setSpeechRate(0.80f)
+                        engine.setPitch(0.98f)
+                    }
+                    engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            _state.value = _state.value.copy(
+                                isPlaying = true,
+                                isPreparing = false,
+                                statusNote = "يتم القراءة الآن بصوت عربي واضح بالتشكيل..."
+                            )
+                        }
+                        override fun onDone(utteranceId: String?) {
+                            _state.value = AudioPlaybackState()
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            _state.value = AudioPlaybackState(
+                                statusNote = "تعذرت القراءة الصوتية — تأكد من توفر حزمة الصوت العربي",
+                                isError = true
+                            )
+                        }
+                    })
+                    ttsReady = matched
                 }
             }
         }
     }
+
+    private var lastKey: String? = null
+    private var lastUrl: String? = null
+    private var lastTitle: String = ""
+    private var lastFallbackUrl: String? = null
 
     fun playStream(key: String, url: String, title: String, fallbackUrl: String? = null) {
         val current = _state.value
@@ -80,8 +132,19 @@ class AudioHelper(private val context: Context) {
                 current.isPreparing -> { stop(); return }
             }
         }
+        lastKey = key
+        lastUrl = url
+        lastTitle = title
+        lastFallbackUrl = fallbackUrl
         stop()
         startStreamAttempt(key, url, title, fallbackUrl, isFallback = false)
+    }
+
+    fun retryLastStream() {
+        val k = lastKey ?: return
+        val u = lastUrl ?: return
+        stop()
+        startStreamAttempt(k, u, lastTitle, lastFallbackUrl, isFallback = false)
     }
 
     private fun startStreamAttempt(
@@ -97,7 +160,7 @@ class AudioHelper(private val context: Context) {
             isPreparing = true,
             activeKey = key,
             title = title,
-            statusNote = if (isFallback) "جارٍ الاتصال بالسيرفر البديل..." else "جارٍ التحميل والتشغيل...",
+            statusNote = if (isFallback) "جارٍ الاتصال بالسيرفر البديل للأذان..." else "جارٍ التحميل والتشغيل...",
             isError = false
         )
 
@@ -252,20 +315,39 @@ class AudioHelper(private val context: Context) {
 
     fun speakArabic(text: String) {
         stop()
+        val prepared = prepareArabicTashkeelForSpeech(text)
         if (ttsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "dhikr_${System.currentTimeMillis()}")
             _state.value = AudioPlaybackState(
                 isPlaying = false,
-                activeKey = null,
-                title = "قراءة صوتية",
-                statusNote = "جارٍ قراءة الذكر صوتياً..."
+                isPreparing = true,
+                activeKey = "tts_arabic",
+                title = "قراءة عربية بالتشكيل",
+                statusNote = "جارٍ تجهيز الصوت العربي..."
             )
+            tts?.speak(prepared, TextToSpeech.QUEUE_FLUSH, null, "dhikr_${System.currentTimeMillis()}")
         } else {
             playGentleChime()
             _state.value = AudioPlaybackState(
-                statusNote = "صوت القراءة العربية غير مثبّت على الجهاز — تم تشغيل تنبيه صوتي"
+                title = "قراءة عربية بالتشكيل",
+                statusNote = "حزمة الصوت العربي غير مثبّتة على الهاتف — فعّلها من إعدادات النص إلى كلام",
+                isError = true
             )
         }
+    }
+
+    private fun prepareArabicTashkeelForSpeech(raw: String): String {
+        return raw
+            .replace("ﷺ", " صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ ")
+            .replace("رضي الله عنه", " رَضِيَ اللَّهُ عَنْهُ ")
+            .replace("رضي الله عنهما", " رَضِيَ اللَّهُ عَنْهُمَا ")
+            .replace("رضي الله عنها", " رَضِيَ اللَّهُ عَنْهَا ")
+            .replace("﴿", " ").replace("﴾", " ")
+            .replace("«", " ").replace("»", " ")
+            .replace("۝", " ").replace("•", " ، ")
+            .replace("۞", " ").replace("ۖ", " ").replace("ۗ", " ").replace("ۚ", " ")
+            .replace(Regex("[0-9٠-٩]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     fun playGentleChime() {

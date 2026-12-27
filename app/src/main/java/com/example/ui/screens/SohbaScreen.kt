@@ -19,51 +19,53 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.local.*
-import com.example.data.model.PrayerStatus
-import com.example.data.model.PrayerType
+import com.example.data.cloud.*
+import com.example.data.local.QuizAttemptEntity
+import com.example.data.local.QuizEntity
 import com.example.data.model.computeLevel
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SohbaDrawableImage
 import com.example.ui.theme.ArefRuqaaFontFamily
-import com.example.ui.theme.HeartRose
 import com.example.ui.theme.MosqueEmerald
 import com.example.ui.theme.StreakGold
 import com.example.ui.theme.TajawalFontFamily
-import com.example.util.ShareHelper
 
 @Composable
 fun SohbaScreen(
     vm: SohbaViewModel,
+    cloudVm: CloudSyncViewModel?,
     modifier: Modifier = Modifier
 ) {
     val prefs by vm.prefs.collectAsState()
-    val circles by vm.circles.collectAsState()
-    val members by vm.members.collectAsState()
-    val nudges by vm.nudges.collectAsState()
-    val todayPrayers by vm.todayPrayers.collectAsState()
-    val khatmahJuz by vm.khatmahJuz.collectAsState()
     val quizzes by vm.quizzes.collectAsState()
     val attempts by vm.quizAttempts.collectAsState()
     val requestedSection by vm.requestedSohbaSection.collectAsState()
 
+    val cloudMembers by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val incomingReminders by (cloudVm?.incomingReminders?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val sentReminders by (cloudVm?.sentReminders?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val incomingWakeupPings by (cloudVm?.incomingWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val sentWakeupPings by (cloudVm?.sentWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val khatmahMeta by (cloudVm?.khatmahMeta?.collectAsState() ?: remember { mutableStateOf(CloudKhatmahMeta()) })
+    val khatmahJuzMap by (cloudVm?.khatmahJuzMap?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
+    val cooldownMap by (cloudVm?.reminderCooldownMap?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
+    val myUid = cloudVm?.uid.orEmpty()
+
     var section by remember { mutableIntStateOf(0) }
-    var nudgeTarget by remember { mutableStateOf<SohbaMemberEntity?>(null) }
-    var showCreateCircle by remember { mutableStateOf(false) }
-    var weeklyLeaderboard by remember { mutableStateOf(true) }
+    var reminderTarget by remember { mutableStateOf<CloudSohbaMember?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(requestedSection) {
         requestedSection?.let {
@@ -72,7 +74,7 @@ fun SohbaScreen(
         }
     }
 
-    val sectionLabels = listOf("الصحبة", "الختمة", "الترتيب", "المسابقات")
+    val sectionLabels = listOf("الصحبة العالمية", "الختمة الجماعية", "الترتيب", "المسابقات")
 
     Column(
         modifier = modifier
@@ -80,7 +82,7 @@ fun SohbaScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(top = 12.dp)
     ) {
-        // Header + Local Mode transparency badge
+        // Header + Live Global Sync badge
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -96,10 +98,10 @@ fun SohbaScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
             PillTag(
-                text = "وضع محلي على الجهاز",
-                icon = Icons.Rounded.Smartphone,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                text = if (cloudVm != null) "مباشر حول العالم" else "وضع محلي",
+                icon = if (cloudVm != null) Icons.Rounded.Public else Icons.Rounded.Smartphone,
+                containerColor = if (cloudVm != null) MosqueEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (cloudVm != null) MosqueEmerald else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -109,7 +111,7 @@ fun SohbaScreen(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(sectionLabels.size) { idx ->
+            items(sectionLabels.size, key = { "sohba_sec_$it" }) { idx ->
                 val active = section == idx
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -133,27 +135,50 @@ fun SohbaScreen(
         Spacer(Modifier.height(12.dp))
 
         when (section) {
-            0 -> CirclesTabContent(
-                circles = circles,
-                members = members,
-                nudges = nudges,
-                onCreateCircle = { showCreateCircle = true },
-                onNudge = { nudgeTarget = it },
-                onCheer = { vm.cheerMember(it) }
-            )
-            1 -> GroupKhatmahTabContent(
-                juzList = khatmahJuz,
-                onTapJuz = { vm.cycleJuzStatus(it) },
-                onReset = { vm.resetKhatmahJuz() }
-            )
-            2 -> LeaderboardTabContent(
-                prefs = prefs,
-                members = members,
-                todayPrayersCount = todayPrayers.count {
-                    it.statusKey == PrayerStatus.ON_TIME.key || it.statusKey == PrayerStatus.IN_MOSQUE.key
+            0 -> WorldwideSohbaDirectoryTab(
+                members = cloudMembers,
+                myUid = myUid,
+                incomingReminders = incomingReminders,
+                sentReminders = sentReminders,
+                incomingWakeupPings = incomingWakeupPings,
+                sentWakeupPings = sentWakeupPings,
+                cooldownMap = cooldownMap,
+                searchQuery = searchQuery,
+                onSearchChange = { searchQuery = it },
+                onRemindMember = { reminderTarget = it },
+                onSendWakeupPing = { member -> cloudVm?.sendWakeupPing(member) },
+                onReplyWakeupPing = { ping, status ->
+                    cloudVm?.replyWakeupPing(ping, status) {
+                        vm.logPrayerByKey("fajr")
+                    }
                 },
-                weekly = weeklyLeaderboard,
-                onTogglePeriod = { weeklyLeaderboard = it }
+                onAcknowledgePrayed = { rem ->
+                    cloudVm?.acknowledgePrayerReminder(rem) { prayerKey ->
+                        vm.logPrayerByKey(prayerKey)
+                    }
+                }
+            )
+            1 -> SharedKhatmahTabContent(
+                meta = khatmahMeta,
+                juzMap = khatmahJuzMap,
+                myUid = myUid,
+                onTapJuz = { juzNumber ->
+                    if (cloudVm != null) {
+                        cloudVm.onTapKhatmahJuz(juzNumber) { surahNum, ayahNum ->
+                            vm.openQuranAt(surahNum, ayahNum)
+                        }
+                    } else {
+                        vm.showToast("سجّل دخولك أولاً للمشاركة في الختمة العالمية")
+                    }
+                },
+                onCompleteMyJuz = { roundNum, juzNumber ->
+                    cloudVm?.completeActiveKhatmahJuz(roundNum, juzNumber)
+                }
+            )
+            2 -> GlobalLeaderboardTabContent(
+                members = cloudMembers,
+                myUid = myUid,
+                hideSelf = prefs.hideFromLeaderboard
             )
             3 -> CompetitionsTabContent(
                 quizzes = quizzes,
@@ -163,191 +188,401 @@ fun SohbaScreen(
         }
     }
 
-    // Nudge Dialog
-    nudgeTarget?.let { member ->
-        var msg by remember { mutableStateOf("يلا قوم نصلي يا ${member.name.substringBefore(" ")}، الصلاة خير! 🤍") }
-        AlertDialog(
-            onDismissRequest = { nudgeTarget = null },
-            title = { Text("نكزة صحبة إلى ${member.name}") },
-            text = {
-                OutlinedTextField(
-                    value = msg,
-                    onValueChange = { msg = it },
-                    label = { Text("رسالة التشجيع") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    vm.sendNudge(member, msg)
-                    nudgeTarget = null
-                }) { Text("إرسال التذكير") }
-            },
-            dismissButton = { TextButton(onClick = { nudgeTarget = null }) { Text("إلغاء") } }
-        )
-    }
+    // Prayer Reminder Picker Dialog (5 Prayers + Editable Message + 3s Cooldown)
+    reminderTarget?.let { member ->
+        var selectedPrayerIdx by remember { mutableIntStateOf(0) }
+        val selectedPrayer = CloudConstants.FIVE_PRAYERS[selectedPrayerIdx]
+        var msg by remember(selectedPrayerIdx) { mutableStateOf(selectedPrayer.defaultMsg) }
+        val today = remember { CloudConstants.todayDateKey() }
 
-    if (showCreateCircle) {
-        var name by remember { mutableStateOf("") }
-        var desc by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showCreateCircle = false },
-            title = { Text("إنشاء مجموعة صحبة جديدة") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("اسم المجموعة") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+            onDismissRequest = { reminderTarget = null },
+            title = {
+                Column {
+                    Text("تذكير بالصلاة", fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "${member.displayName} • ${member.maskedPhoneDisplay()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("اختر الصلاة للتذكير بها:", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(CloudConstants.FIVE_PRAYERS.size, key = { "pray_opt_$it" }) { idx ->
+                            val p = CloudConstants.FIVE_PRAYERS[idx]
+                            val alreadyPrayed = member.hasPrayedToday(p.key, today)
+                            FilterChip(
+                                selected = selectedPrayerIdx == idx,
+                                onClick = { selectedPrayerIdx = idx },
+                                label = {
+                                    Text(if (alreadyPrayed) "${p.labelAr} ✓" else p.labelAr)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
                     OutlinedTextField(
-                        value = desc,
-                        onValueChange = { desc = it },
-                        label = { Text("هدف المجموعة (اختياري)") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = msg,
+                        onValueChange = { msg = it },
+                        label = { Text("الرسالة التي ستصل إليه") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("reminder_message_input")
+                    )
+                    Text(
+                        "سيصل التذكير فوراً على هاتفه وسيبقى ظاهراً لديه حتى يضغط «أنا صليت ✓».",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        vm.createCircle(name, desc)
-                        showCreateCircle = false
+                        cloudVm?.sendPrayerReminder(member, selectedPrayer, msg) {
+                            reminderTarget = null
+                        }
                     },
-                    enabled = name.isNotBlank()
-                ) { Text("إنشاء") }
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("send_prayer_reminder_button")
+                ) {
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("إرسال التذكير")
+                }
             },
-            dismissButton = { TextButton(onClick = { showCreateCircle = false }) { Text("إلغاء") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { reminderTarget = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("إلغاء") }
+            }
         )
     }
 }
 
 @Composable
-private fun CirclesTabContent(
-    circles: List<SohbaCircleEntity>,
-    members: List<SohbaMemberEntity>,
-    nudges: List<NudgeEntity>,
-    onCreateCircle: () -> Unit,
-    onNudge: (SohbaMemberEntity) -> Unit,
-    onCheer: (SohbaMemberEntity) -> Unit
+private fun WorldwideSohbaDirectoryTab(
+    members: List<CloudSohbaMember>,
+    myUid: String,
+    incomingReminders: List<CloudPrayerReminder>,
+    sentReminders: List<CloudPrayerReminder>,
+    incomingWakeupPings: List<CloudWakeupPing>,
+    sentWakeupPings: List<CloudWakeupPing>,
+    cooldownMap: Map<String, Long>,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    onRemindMember: (CloudSohbaMember) -> Unit,
+    onSendWakeupPing: (CloudSohbaMember) -> Unit,
+    onReplyWakeupPing: (CloudWakeupPing, String) -> Unit,
+    onAcknowledgePrayed: (CloudPrayerReminder) -> Unit
 ) {
-    val context = LocalContext.current
+    val today = remember { CloudConstants.todayDateKey() }
+    val pendingIncoming = remember(incomingReminders) {
+        incomingReminders.filter { it.status == "pending" }
+    }
+    val pendingWakeups = remember(incomingWakeupPings) {
+        incomingWakeupPings.filter { it.status == "pending" }
+    }
+    val filteredMembers = remember(members, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) members
+        else members.filter {
+            it.displayName.contains(q, ignoreCase = true) ||
+                it.phonePrefix4.contains(q) ||
+                it.country.contains(q, ignoreCase = true) ||
+                it.governorate.contains(q, ignoreCase = true)
+        }
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "sohba_hero") {
             SohbaMiniBanner(
                 imageRes = R.drawable.img_prayer_hero,
-                title = "حلقات التذكير والنكزة",
-                subtitle = "شجّع أصحابك على الصلاة في جماعة وشارك كود الدعوة"
+                title = "دليل الصحبة العالمية",
+                subtitle = "كل حساب مسجل حول العالم (${members.size}) • يظهر أول ٤ أرقام فقط لحماية الخصوصية"
             )
         }
-        // Active Circle Card(s)
-        items(circles, key = { "circle_${it.id}" }) { circle ->
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+
+        // Pending "مين صاحي؟" (Are you awake?) incoming pings
+        if (pendingWakeups.isNotEmpty()) {
+            item(key = "pending_wakeups_header") {
+                SectionHeader(title = "نداء «مين صاحي؟» بانتظار ردّك (${pendingWakeups.size})")
+            }
+            items(pendingWakeups, key = { "in_wake_${it.id}" }) { ping ->
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(circle.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(circle.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.WbTwilight, contentDescription = "نداء مين صاحي", tint = MaterialTheme.colorScheme.tertiary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "سؤال من ${ping.senderName}: أنت صاحي؟",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(ping.message, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
-                        IconButton(onClick = {
-                            ShareHelper.shareText(
-                                context,
-                                "دعوة لمجموعة الصحبة",
-                                "انضم لمجموعتنا «${circle.name}» في تطبيق الصحبة الصالحة!\nكود الدعوة: ${circle.inviteCode}"
-                            )
-                        }) {
-                            Icon(Icons.Rounded.Share, contentDescription = "مشاركة كود الدعوة", tint = MaterialTheme.colorScheme.primary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onReplyWakeupPing(ping, "awake") },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wake_awake_${ping.id}")
+                            ) {
+                                Text("صاحي ☀️", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            Button(
+                                onClick = { onReplyWakeupPing(ping, "prayed") },
+                                colors = ButtonDefaults.buttonColors(containerColor = MosqueEmerald, contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wake_prayed_${ping.id}")
+                            ) {
+                                Text("صلّيت ✓", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onReplyWakeupPing(ping, "sleeping") },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wake_sleep_${ping.id}")
+                            ) {
+                                Text("نايم 😴", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    PillTag(
-                        text = "كود الدعوة: ${circle.inviteCode}",
-                        icon = Icons.Rounded.Key,
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
                 }
             }
         }
 
-        item {
-            SectionHeader(
-                title = "حالة صلاة الأصدقاء اليوم",
-                actionLabel = "+ مجموعة",
-                onAction = onCreateCircle
+        // Pending Incoming Reminders right at top
+        if (pendingIncoming.isNotEmpty()) {
+            item(key = "pending_in_header") {
+                SectionHeader(title = "تذكيرات صلاة بانتظار ردّك (${pendingIncoming.size})")
+            }
+            items(pendingIncoming, key = { "in_rem_${it.id}" }) { rem ->
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "تذكير بصلاة ${rem.prayerLabel} من ${rem.senderName}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(rem.message, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Button(
+                            onClick = { onAcknowledgePrayed(rem) },
+                            colors = ButtonDefaults.buttonColors(containerColor = MosqueEmerald, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("i_prayed_button_${rem.id}")
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("أنا صليت ✓", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Search input
+        item(key = "sohba_search") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("ابحث بالاسم أو أول ٤ أرقام أو المحافظة") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().testTag("sohba_search_input")
             )
         }
 
-        items(members, key = { "member_${it.id}" }) { m ->
-            val prayerFlags = listOf(m.fajrDone, m.dhuhrDone, m.asrDone, m.maghribDone, m.ishaDone)
-            val prayerNames = listOf("ف", "ظ", "ع", "م", "ش")
+        // Directory Table Header
+        item(key = "sohba_table_hdr") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("العضو / البلد", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.3f))
+                    Text("أول ٤ أرقام", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.9f))
+                    Text("الحالة", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (filteredMembers.isEmpty()) {
+            item(key = "sohba_empty") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
+                        Text("لا توجد نتائج مطابقة حالياً", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("كل حساب يُنشأ على أي هاتف في العالم سيظهر هنا تلقائياً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        items(filteredMembers, key = { "cloud_member_${it.userId}" }) { m ->
+            val isMe = m.userId == myUid
+            val onCooldown = cooldownMap.containsKey(m.userId)
+            val prayerKeys = listOf("fajr" to "ف", "dhuhr" to "ظ", "asr" to "ع", "maghrib" to "م", "isha" to "ش")
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (isMe) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                else MaterialTheme.colorScheme.surfaceContainerLowest,
                 tonalElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        AvatarBadge(index = m.avatarIndex, name = m.name)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(m.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                if (!m.isActive) {
-                                    PillTag("موقوف", containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.2f), contentColor = MaterialTheme.colorScheme.error)
-                                }
-                            }
+                        AvatarBadge(index = m.avatarIndex, name = m.displayName, size = 38.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1.25f)) {
                             Text(
-                                "${computeLevel(m.xp).titleAr} • سلسلة ${m.streakDays} يوم",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = if (isMe) "${m.displayName} (أنت)" else m.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = listOf(m.governorate, m.country).filter { it.isNotBlank() }.joinToString("، "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(onClick = { onCheer(m) }) {
-                            Icon(Icons.Rounded.Favorite, contentDescription = "تشجيع", tint = HeartRose)
-                        }
-                        FilledTonalButton(
-                            onClick = { onNudge(m) },
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier.heightIn(min = 40.dp).testTag("nudge_button_${m.id}")
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         ) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("نكزة", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = m.maskedPhoneDisplay(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (isMe) {
+                            PillTag(
+                                text = "حسابك",
+                                containerColor = MosqueEmerald.copy(alpha = 0.14f),
+                                contentColor = MosqueEmerald
+                            )
+                        } else if (!m.activeAccount) {
+                            PillTag(
+                                text = "موقوف",
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            PillTag(
+                                text = "نشط",
+                                containerColor = MosqueEmerald.copy(alpha = 0.14f),
+                                contentColor = MosqueEmerald
+                            )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+
+                    if (!isMe && m.activeAccount) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onRemindMember(m) },
+                                enabled = !onCooldown,
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("remind_member_${m.userId}")
+                            ) {
+                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (onCooldown) "تم الإرسال" else "تذكير بصلاة", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onSendWakeupPing(m) },
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wakeup_ping_member_${m.userId}")
+                            ) {
+                                Icon(Icons.Rounded.WbTwilight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("أنت صاحي؟", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    // 5 Daily Prayers status row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        prayerFlags.forEachIndexed { idx, done ->
+                        prayerKeys.forEach { (key, label) ->
+                            val done = m.hasPrayedToday(key, today)
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (done) MosqueEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    modifier = Modifier.padding(vertical = 4.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        prayerNames[idx],
+                                        label,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = if (done) MosqueEmerald else MaterialTheme.colorScheme.onSurfaceVariant
@@ -364,12 +599,19 @@ private fun CirclesTabContent(
             }
         }
 
-        if (nudges.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(4.dp))
-                SectionHeader(title = "سجل التذكيرات والتشجيع")
+        // Live "مين صاحي؟" Sent Pings & Replies
+        if (sentWakeupPings.isNotEmpty()) {
+            item(key = "sent_wake_hdr") {
+                Spacer(Modifier.height(6.dp))
+                SectionHeader(title = "ردود «مين صاحي؟» المباشرة")
             }
-            items(nudges.take(6), key = { "nudge_${it.id}" }) { n ->
+            items(sentWakeupPings.take(10), key = { "sent_wake_${it.id}" }) { ping ->
+                val (badgeLabel, badgeColor, icon) = when (ping.status) {
+                    "awake" -> Triple("صاحي ☀️", MaterialTheme.colorScheme.primary, Icons.Rounded.WbSunny)
+                    "prayed" -> Triple("صلّى ✓", MosqueEmerald, Icons.Rounded.CheckCircle)
+                    "sleeping" -> Triple("نايم 😴", MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Bedtime)
+                    else -> Triple("بانتظار الرد", StreakGold, Icons.Rounded.Schedule)
+                }
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -380,11 +622,61 @@ private fun CirclesTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.VolunteerActivism, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Icon(icon, contentDescription = badgeLabel, tint = badgeColor)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("من ${n.senderName} إلى ${n.receiverName}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            Text(n.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "إلى ${ping.receiverName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(ping.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        PillTag(
+                            text = badgeLabel,
+                            containerColor = badgeColor.copy(alpha = 0.16f),
+                            contentColor = badgeColor
+                        )
+                    }
+                }
+            }
+        }
+
+        // Sent Reminders Log (Live Status!)
+        if (sentReminders.isNotEmpty()) {
+            item(key = "sent_rem_hdr") {
+                Spacer(Modifier.height(6.dp))
+                SectionHeader(title = "التذكيرات التي أرسلتها")
+            }
+            items(sentReminders.take(8), key = { "sent_rem_${it.id}" }) { rem ->
+                val prayed = rem.status == "prayed"
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            if (prayed) Icons.Rounded.CheckCircle else Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = if (prayed) MosqueEmerald else StreakGold
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "إلى ${rem.receiverName} • صلاة ${rem.prayerLabel}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(rem.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        PillTag(
+                            text = if (prayed) "صلّى ✓" else "انتظار",
+                            containerColor = if (prayed) MosqueEmerald.copy(alpha = 0.16f) else StreakGold.copy(alpha = 0.2f),
+                            contentColor = if (prayed) MosqueEmerald else StreakGold
+                        )
                     }
                 }
             }
@@ -393,13 +685,16 @@ private fun CirclesTabContent(
 }
 
 @Composable
-private fun GroupKhatmahTabContent(
-    juzList: List<KhatmahJuzEntity>,
-    onTapJuz: (KhatmahJuzEntity) -> Unit,
-    onReset: () -> Unit
+private fun SharedKhatmahTabContent(
+    meta: CloudKhatmahMeta,
+    juzMap: Map<Int, CloudKhatmahJuz>,
+    myUid: String,
+    onTapJuz: (Int) -> Unit,
+    onCompleteMyJuz: (Int, Int) -> Unit
 ) {
-    val completed = juzList.count { it.status == "completed" }
-    val reserved = juzList.count { it.status == "reserved" }
+    val completed = juzMap.values.count { it.status == "completed" }
+    val reserved = juzMap.values.count { it.status == "reserved" }
+    val available = (30 - completed - reserved).coerceAtLeast(0)
 
     Column(
         modifier = Modifier
@@ -411,45 +706,35 @@ private fun GroupKhatmahTabContent(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Box(modifier = Modifier.fillMaxWidth().height(84.dp)) {
-                SohbaDrawableImage(resId = R.drawable.img_quran_banner, contentDescription = "", modifier = Modifier.fillMaxSize())
+            Box(modifier = Modifier.fillMaxWidth().height(90.dp)) {
+                SohbaDrawableImage(resId = R.drawable.img_quran_banner, contentDescription = "الختمة الجماعية", modifier = Modifier.fillMaxSize())
                 Box(modifier = Modifier.fillMaxSize().background(Color(0xD4063328)))
-                Row(
+                Column(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Column {
-                        Text("الختمة الجماعية", fontFamily = ArefRuqaaFontFamily, fontSize = 23.sp, color = Color(0xFFFCE6B5), fontWeight = FontWeight.Bold)
-                        Text("مكتمل: $completed • محجوز: $reserved • متاح: ${30 - completed - reserved}", fontFamily = TajawalFontFamily, fontSize = 12.sp, color = Color.White)
-                    }
-                    TextButton(onClick = onReset, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFCE6B5)), modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("ختمة جديدة")
-                    }
+                    Text(
+                        "الختمة الجماعية رقم ${meta.roundNumber}",
+                        fontFamily = ArefRuqaaFontFamily,
+                        fontSize = 24.sp,
+                        color = Color(0xFFFCE6B5),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "مكتمل: $completed • محجوز: $reserved • متاح: $available من ٣٠",
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 12.5.sp,
+                        color = Color.White
+                    )
                 }
             }
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("الختمة الجماعية للمجموعة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("مكتمل: $completed • محجوز: $reserved • متاح: ${30 - completed - reserved}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(onClick = onReset, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("ختمة جديدة")
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LinearProgressIndicator(
                     progress = { (completed / 30f).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
                 )
-                Spacer(Modifier.height(6.dp))
                 Text(
-                    "اضغط على أي جزء: حجز ← إتمام (+٤٠ نقطة) ← إتاحة",
+                    "اضغط على أي جزء متاح لحجزه وفتح المصحف مباشرة عند بدايته. الجزء المحجوز لا يُلمس إلا من صاحبه، والمكتمل مغلق نهائياً. وعند اكتمال ٣٠ جزءاً تُنشأ ختمة جديدة تلقائياً!",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -457,40 +742,60 @@ private fun GroupKhatmahTabContent(
         }
         Spacer(Modifier.height(12.dp))
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 98.dp),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            columns = GridCells.Adaptive(minSize = 104.dp),
+            contentPadding = PaddingValues(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(juzList, key = { it.juzNumber }) { juz ->
-                val (bg, border, label) = when (juz.status) {
-                    "completed" -> Triple(MosqueEmerald.copy(alpha = 0.16f), MosqueEmerald, "مكتمل ✓")
-                    "reserved" -> Triple(StreakGold.copy(alpha = 0.18f), StreakGold, "محجوز")
+            items((1..30).toList(), key = { "khatmah_juz_$it" }) { juzNumber ->
+                val item = juzMap[juzNumber]
+                val status = item?.status ?: "available"
+                val isMine = item?.ownerUid == myUid && myUid.isNotBlank()
+
+                val (bg, border, label) = when {
+                    status == "completed" -> Triple(MosqueEmerald.copy(alpha = 0.18f), MosqueEmerald, "مكتمل ✓")
+                    status == "reserved" && isMine -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, "جزؤك • اقرأ")
+                    status == "reserved" -> Triple(StreakGold.copy(alpha = 0.18f), StreakGold, "محجوز 🔒")
                     else -> Triple(MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.outlineVariant, "متاح")
                 }
+
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = bg,
                     modifier = Modifier
-                        .heightIn(min = 78.dp)
-                        .border(1.dp, border, RoundedCornerShape(16.dp))
+                        .heightIn(min = 90.dp)
+                        .border(if (isMine && status == "reserved") 2.dp else 1.dp, border, RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onTapJuz(juz) }
+                        .clickable { onTapJuz(juzNumber) }
+                        .testTag("juz_card_$juzNumber")
                 ) {
                     Column(
                         modifier = Modifier.padding(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Text("جزء ${juz.juzNumber}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = border)
-                        if (juz.assignedTo.isNotBlank()) {
+                        Text("جزء $juzNumber", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = border, fontWeight = FontWeight.SemiBold)
+                        if (item != null && item.ownerName.isNotBlank()) {
                             Text(
-                                juz.assignedTo.substringBefore(" "),
+                                item.ownerName.substringBefore(" "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isMine && status == "reserved") {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "إنهاء ✓",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MosqueEmerald,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onCompleteMyJuz(item.roundNumber, juzNumber) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -501,21 +806,13 @@ private fun GroupKhatmahTabContent(
 }
 
 @Composable
-private fun LeaderboardTabContent(
-    prefs: UserPrefsState,
-    members: List<SohbaMemberEntity>,
-    todayPrayersCount: Int,
-    weekly: Boolean,
-    onTogglePeriod: (Boolean) -> Unit
+private fun GlobalLeaderboardTabContent(
+    members: List<CloudSohbaMember>,
+    myUid: String,
+    hideSelf: Boolean
 ) {
-    data class RankRow(val name: String, val xp: Int, val streak: Int, val avatarIndex: Int, val isMe: Boolean)
-    val ranked = remember(prefs, members, weekly, todayPrayersCount) {
-        val list = members.map {
-            RankRow(it.name, if (weekly) it.weeklyXp else it.xp, it.streakDays, it.avatarIndex, false)
-        }.toMutableList()
-        if (!prefs.hideFromLeaderboard) {
-            list.add(RankRow("${prefs.userName} (أنت)", if (weekly) prefs.weeklyXp else prefs.totalXp, prefs.streakDays, prefs.avatarIndex, true))
-        }
+    val ranked = remember(members, myUid, hideSelf) {
+        val list = if (hideSelf) members.filter { it.userId != myUid } else members
         list.sortedByDescending { it.xp }
     }
 
@@ -523,40 +820,16 @@ private fun LeaderboardTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
+        item(key = "lb_banner") {
             SohbaMiniBanner(
                 imageRes = R.drawable.img_daily_card_bg,
-                title = "لوحة الشرف والتنافس",
-                subtitle = "«وفي ذلك فليتنافس المتنافسون» • ترتيب الصحبة"
+                title = "لوحة الشرف العالمية",
+                subtitle = "«وفي ذلك فليتنافس المتنافسون» • ترتيب جميع الأعضاء حول العالم"
             )
         }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = weekly,
-                    onClick = { onTogglePeriod(true) },
-                    label = { Text("الترتيب الأسبوعي") },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-                FilterChip(
-                    selected = !weekly,
-                    onClick = { onTogglePeriod(false) },
-                    label = { Text("الترتيب العام") },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
-            if (prefs.hideFromLeaderboard) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "اسمك مخفي حالياً من لوحة الترتيب (وضع الخصوصية مفعل من الإعدادات).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-        }
-
-        items(ranked.size) { index ->
+        items(ranked.size, key = { "lb_${ranked[it].userId}" }) { index ->
             val r = ranked[index]
+            val isMe = r.userId == myUid
             val medalColor = when (index) {
                 0 -> StreakGold
                 1 -> Color(0xFF9EA7AD)
@@ -565,8 +838,8 @@ private fun LeaderboardTabContent(
             }
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = if (r.isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-                tonalElevation = if (r.isMe) 2.dp else 1.dp,
+                color = if (isMe) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = if (isMe) 2.dp else 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -583,11 +856,19 @@ private fun LeaderboardTabContent(
                         Text("${index + 1}", fontWeight = FontWeight.Bold, color = medalColor)
                     }
                     Spacer(Modifier.width(12.dp))
-                    AvatarBadge(index = r.avatarIndex, name = r.name, size = 40.dp)
+                    AvatarBadge(index = r.avatarIndex, name = r.displayName, size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(r.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("${computeLevel(r.xp).titleAr} • سلسلة ${r.streak} ي", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (isMe) "${r.displayName} (أنت)" else r.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "${computeLevel(r.xp).titleAr} • ${r.governorate}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text("${r.xp}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -609,17 +890,11 @@ private fun CompetitionsTabContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "comp_banner") {
             SohbaMiniBanner(
                 imageRes = R.drawable.img_adhkar_tasbih,
                 title = "المسابقات الدينية اليومية",
                 subtitle = "مؤقت لكل سؤال • اختبر معلوماتك واكسب نقاطاً وأوسمة"
-            )
-        }
-        item {
-            SectionHeader(
-                title = "المسابقات الدينية النشطة",
-                subtitle = "مؤقت لكل سؤال ومنع تغيير الإجابة بعد الإرسال"
             )
         }
         items(quizzes, key = { "quiz_${it.id}" }) { quiz ->
@@ -659,16 +934,13 @@ private fun CompetitionsTabContent(
                         Button(
                             onClick = { onStartQuiz(quiz) },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("start_quiz_${quiz.id}")
-                        ) {
-                            Text("ابدأ المسابقة")
-                        }
+                        ) { Text("ابدأ المسابقة") }
                     }
                 }
             }
         }
-
         if (attempts.isNotEmpty()) {
-            item {
+            item(key = "attempts_hdr") {
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(title = "نتائجك السابقة")
             }
@@ -707,7 +979,7 @@ private fun SohbaMiniBanner(
 ) {
     Card(shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().height(98.dp)) {
-            SohbaDrawableImage(resId = imageRes, contentDescription = "", modifier = Modifier.fillMaxSize())
+            SohbaDrawableImage(resId = imageRes, contentDescription = title, modifier = Modifier.fillMaxSize())
             Box(
                 modifier = Modifier.fillMaxSize().background(
                     Brush.horizontalGradient(listOf(Color(0xDD052E23), Color(0x9E0A4435)))

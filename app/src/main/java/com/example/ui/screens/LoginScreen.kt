@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -25,19 +31,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.data.model.CityPresets
+import com.example.data.cloud.CloudConstants
+import com.example.data.cloud.GoogleSignInButton
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.PillTag
 import com.example.ui.components.SohbaDrawableImage
@@ -48,17 +56,11 @@ import com.example.ui.theme.MosqueEmerald
 @Composable
 fun LoginScreen(
     appTitle: String,
-    initialName: String,
-    initialContact: String,
-    initialCityId: String,
-    onLoginSuccess: (name: String, contact: String, cityId: String, avatarIndex: Int) -> Unit,
+    isGoogleLoading: Boolean,
+    authError: String?,
+    onGoogleSignInClick: () -> Unit,
     onAdminVerify: (adminName: String, password: String) -> Boolean
 ) {
-    var name by remember { mutableStateOf(if (initialName == "المستخدم الصالح") "" else initialName) }
-    var contact by remember { mutableStateOf(initialContact) }
-    var selectedCityId by remember { mutableStateOf(initialCityId) }
-    var selectedAvatar by remember { mutableIntStateOf(0) }
-    var nameError by remember { mutableStateOf(false) }
     var showAdminDialog by remember { mutableStateOf(false) }
 
     Box(
@@ -71,69 +73,8 @@ fun LoginScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
         ) {
-            // Hero Header Art
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(270.dp)
-            ) {
-                SohbaDrawableImage(
-                    resId = R.drawable.img_prayer_hero,
-                    contentDescription = "خلفية الصحبة الصالحة",
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0x99042C22), Color(0xCC06372B), Color(0xFF073A2E))
-                            )
-                        )
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF075C45))
-                            .border(2.5.dp, Color(0xFFE7BE6A), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_app_icon_fg),
-                            contentDescription = "شعار الصحبة الصالحة",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(CircleShape)
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = appTitle,
-                        fontFamily = ArefRuqaaFontFamily,
-                        fontSize = 38.sp,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "﴿وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ﴾",
-                        fontFamily = AmiriFontFamily,
-                        fontSize = 19.sp,
-                        color = Color(0xFFFCE6B5),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
+            LoginHeroHeader(appTitle = appTitle)
 
-            // Form Card Overlapping Hero
             Card(
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -145,127 +86,60 @@ fun LoginScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 26.dp)
+                        .padding(horizontal = 22.dp, vertical = 28.dp)
                         .navigationBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "تسجيل الدخول إلى رحلتك الإيمانية",
+                            "أهلاً بك في الصحبة العالمية",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.ExtraBold
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            "سجّل بياناتك محلياً على جهازك لحفظ نقاطك ووردك والانضمام لمجموعة الصحبة الصالحة.",
-                            style = MaterialTheme.typography.bodySmall,
+                            "سجّل دخولك للانضمام لقائمة الصحبة حول العالم، وتبادل تذكيرات الصلاة، والمشاركة في الختمة الجماعية، وتلقي التحديثات المباشرة من الإدارة.",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    // Avatar Picker
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("اختر رمز حسابك", style = MaterialTheme.typography.labelLarge)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            (0..4).forEach { idx ->
-                                val selected = selectedAvatar == idx
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .then(
-                                            if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.secondary, CircleShape)
-                                            else Modifier
-                                        )
-                                        .padding(if (selected) 3.dp else 0.dp)
-                                        .clickable { selectedAvatar = idx }
-                                ) {
-                                    AvatarBadge(index = idx, name = name.ifBlank { "ص" }, size = if (selected) 48.dp else 42.dp)
-                                }
-                            }
-                        }
-                    }
-
-                    // Name Input
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = {
-                            name = it
-                            if (nameError) nameError = false
-                        },
-                        label = { Text("الاسم الكامل أو اللقب") },
-                        placeholder = { Text("مثال: محمد أحمد") },
-                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                        isError = nameError,
-                        supportingText = {
-                            if (nameError) Text("يرجى إدخال اسمك للمتابعة")
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_name_input")
-                    )
-
-                    // Optional Phone/Email
-                    OutlinedTextField(
-                        value = contact,
-                        onValueChange = { contact = it },
-                        label = { Text("رقم الهاتف أو البريد الإلكتروني (اختياري)") },
-                        placeholder = { Text("للتعرف عليك بين الصحبة") },
-                        leadingIcon = { Icon(Icons.Rounded.ContactPhone, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_contact_input")
-                    )
-
-                    // City Selection Chips
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("مدينتك (لحساب مواقيت الصلاة بدقة)", style = MaterialTheme.typography.labelLarge)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(CityPresets) { city ->
-                                FilterChip(
-                                    selected = selectedCityId == city.id,
-                                    onClick = { selectedCityId = city.id },
-                                    label = { Text(city.nameAr) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-
-                    Button(
-                        onClick = {
-                            if (name.trim().isBlank()) {
-                                nameError = true
-                            } else {
-                                onLoginSuccess(name.trim(), contact.trim(), selectedCityId, selectedAvatar)
-                            }
-                        },
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .testTag("login_submit_button")
+                    // Feature highlights
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.Login, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "دخول وبدء الرحلة",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        LoginFeatureRow(Icons.Rounded.Public, "مزامنة فورية لكل التعديلات والمهام في جميع الأجهزة")
+                        LoginFeatureRow(Icons.Rounded.NotificationsActive, "تذكيرات صلاة متبادلة بين الصحبة حتى تضغط «أنا صليت»")
+                        LoginFeatureRow(Icons.Rounded.MenuBook, "ختمة جماعية من ٣٠ جزءاً تُحجز باسمك وتُجدد تلقائياً")
+                        LoginFeatureRow(Icons.Rounded.Shield, "خصوصيتك محفوظة: يظهر فقط أول ٤ أرقام من هاتفك في الصحبة")
                     }
+
+                    if (!authError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = authError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    GoogleSignInButton(
+                        isLoading = isGoogleLoading,
+                        onClick = onGoogleSignInClick,
+                        label = "الدخول بحساب Google"
+                    )
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -273,22 +147,27 @@ fun LoginScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                "بياناتك محفوظة محلياً على هاتفك فقط. فور الدخول سيظهر لك رابط الانضمام لجروب الصحبة على واتساب.",
+                                "بعد الدخول ستُكمل بياناتك (الاسم، رقم الهاتف، البلد والمحافظة أو GPS) ليظهر حسابك في الصحبة فوراً.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
 
-                    // Discreet small logo at the very bottom (no visible admin text)
+                    // Discreet small logo at the very bottom (NO visible admin text)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 6.dp),
+                            .padding(bottom = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
@@ -306,7 +185,11 @@ fun LoginScreen(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), CircleShape)
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        CircleShape
+                                    )
                             )
                         }
                     }
@@ -322,8 +205,15 @@ fun LoginScreen(
         AlertDialog(
             onDismissRequest = { showAdminDialog = false },
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                     Text("دخول لوحة المشرفين", fontWeight = FontWeight.Bold)
                 }
             },
@@ -369,6 +259,357 @@ fun LoginScreen(
                 TextButton(onClick = { showAdminDialog = false }) { Text("إلغاء") }
             }
         )
+    }
+}
+
+@Composable
+fun CompleteProfileScreen(
+    appTitle: String,
+    initialName: String,
+    isSaving: Boolean,
+    onDetectGps: (Context, (String, String) -> Unit) -> Unit,
+    onSaveProfile: (name: String, phone: String, country: String, governorate: String, useGps: Boolean, avatarIndex: Int) -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    var name by remember { mutableStateOf(initialName.takeIf { it != "المستخدم الصالح" }.orEmpty()) }
+    var phone by remember { mutableStateOf("") }
+    var selectedCountry by remember { mutableStateOf("مصر") }
+    var selectedGov by remember { mutableStateOf("القاهرة") }
+    var useGps by remember { mutableStateOf(false) }
+    var selectedAvatar by remember { mutableIntStateOf(0) }
+    var nameError by remember { mutableStateOf(false) }
+    var phoneError by remember { mutableStateOf(false) }
+
+    val governorates = remember(selectedCountry) {
+        CloudConstants.COUNTRIES_AND_GOVERNORATES[selectedCountry] ?: listOf("المدينة الرئيسية")
+    }
+    LaunchedEffect(selectedCountry) {
+        if (selectedGov !in governorates) {
+            selectedGov = governorates.firstOrNull() ?: "القاهرة"
+        }
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            onDetectGps(context) { c, g ->
+                selectedCountry = c
+                selectedGov = g
+                useGps = true
+            }
+        }
+    }
+
+    val maskedPreview = remember(phone) {
+        val prefix = CloudConstants.extractFirstFourDigits(phone)
+        if (prefix.isEmpty()) "•••••••" else "$prefix•••••••"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+        ) {
+            LoginHeroHeader(appTitle = appTitle)
+
+            Card(
+                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset(y = (-28).dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 24.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "إكمال بيانات حسابك",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                "ليظهر حسابك في قائمة الصحبة ولوحة الإدارة حول العالم",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = onSignOut) {
+                            Text("تبديل الحساب")
+                        }
+                    }
+
+                    // Avatar picker
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        (0..4).forEach { idx ->
+                            val selected = selectedAvatar == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.secondary, CircleShape)
+                                        else Modifier
+                                    )
+                                    .padding(if (selected) 3.dp else 0.dp)
+                                    .clickable { selectedAvatar = idx }
+                            ) {
+                                AvatarBadge(index = idx, name = name.ifBlank { "ص" }, size = if (selected) 48.dp else 42.dp)
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; nameError = false },
+                        label = { Text("الاسم الكامل أو اللقب") },
+                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        isError = nameError,
+                        supportingText = { if (nameError) Text("يرجى إدخال اسمك") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("profile_name_input")
+                    )
+
+                    OutlinedTextField(
+                        value = phone,
+                        onValueChange = {
+                            phone = it.filter { c -> c.isDigit() || c == '+' }
+                            phoneError = false
+                        },
+                        label = { Text("رقم الهاتف") },
+                        placeholder = { Text("01012345678") },
+                        leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        isError = phoneError,
+                        supportingText = {
+                            Text(
+                                if (phoneError) "يرجى إدخال رقم هاتف صحيح (٤ أرقام على الأقل)"
+                                else "سيظهر للصحبة أول ٤ أرقام فقط: $maskedPreview"
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("profile_phone_input")
+                    )
+
+                    // Country & Governorate OR GPS detection
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("البلد والمحافظة", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        FilledTonalButton(
+                            onClick = {
+                                val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                if (fine || coarse) {
+                                    onDetectGps(context) { c, g ->
+                                        selectedCountry = c
+                                        selectedGov = g
+                                        useGps = true
+                                    }
+                                } else {
+                                    locationLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("تحديد بالموقع GPS")
+                        }
+                    }
+
+                    if (useGps) {
+                        PillTag(
+                            text = "الموقع المحدد: $selectedGov، $selectedCountry",
+                            icon = Icons.Rounded.LocationOn,
+                            containerColor = MosqueEmerald.copy(alpha = 0.14f),
+                            contentColor = MosqueEmerald
+                        )
+                    }
+
+                    Text("اختر البلد", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(CloudConstants.COUNTRIES_AND_GOVERNORATES.keys.toList(), key = { "country_$it" }) { c ->
+                            FilterChip(
+                                selected = selectedCountry == c,
+                                onClick = { selectedCountry = c; useGps = false },
+                                label = { Text(c) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+
+                    Text("اختر المحافظة / المدينة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(governorates, key = { "gov_${selectedCountry}_$it" }) { g ->
+                            FilterChip(
+                                selected = selectedGov == g,
+                                onClick = { selectedGov = g; useGps = false },
+                                label = { Text(g) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Button(
+                        onClick = {
+                            val digitsCount = phone.count { it.isDigit() }
+                            nameError = name.trim().isBlank()
+                            phoneError = digitsCount < 4
+                            if (!nameError && !phoneError) {
+                                onSaveProfile(
+                                    name.trim(),
+                                    phone.trim(),
+                                    selectedCountry,
+                                    selectedGov,
+                                    useGps,
+                                    selectedAvatar
+                                )
+                            }
+                        },
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .testTag("complete_profile_submit_button")
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.5.dp
+                            )
+                        } else {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "حفظ ودخول التطبيق",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginHeroHeader(appTitle: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(248.dp)
+    ) {
+        SohbaDrawableImage(
+            resId = R.drawable.img_prayer_hero,
+            contentDescription = "خلفية الصحبة الصالحة",
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x99042C22), Color(0xCC06372B), Color(0xFF073A2E))
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(82.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF075C45))
+                    .border(2.5.dp, Color(0xFFE7BE6A), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_app_icon_fg),
+                    contentDescription = "شعار الصحبة الصالحة",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = appTitle,
+                fontFamily = ArefRuqaaFontFamily,
+                fontSize = 36.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "﴿وَتَوَاصَوْا بِالْحَقِّ وَتَوَاصَوْا بِالصَّبْرِ﴾",
+                fontFamily = AmiriFontFamily,
+                fontSize = 18.sp,
+                color = Color(0xFFFCE6B5),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoginFeatureRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            }
+        }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
     }
 }
 

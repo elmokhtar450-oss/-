@@ -7,11 +7,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Loads the complete offline Uthmani Mushaf (114 Surahs, 6,236 Ayahs)
  * bundled in app/src/main/assets/quran_uthmani.json with zero internet needed.
- * Merges curated Tafsir & reflections from QuranCatalog where available.
+ * Merges curated Tafsir & reflections from QuranCatalog where available,
+ * AND fetches & permanently caches complete authentic Arabic Tafsir (التفسير الميسر)
+ * for ALL 114 Surahs / 6,236 Ayahs from api.alquran.cloud/v1/surah/{n}/ar.muyassar!
  */
 object QuranOfflineStore {
     private val mutex = Mutex()
@@ -21,6 +26,63 @@ object QuranOfflineStore {
     suspend fun loadSurahAyahs(context: Context, surahNumber: Int): List<AyahItem> {
         val map = ensureLoaded(context)
         return map[surahNumber].orEmpty()
+    }
+
+    /**
+     * Fetches authentic Arabic Tafsir (التفسير الميسر) for any of the 114 Surahs.
+     * Caches each Surah permanently under filesDir/tafsir so it works offline after first load.
+     */
+    suspend fun loadSurahTafsir(context: Context, surahNumber: Int): Map<Int, String> {
+        return withContext(Dispatchers.IO) {
+            val dir = File(context.filesDir, "tafsir").apply { mkdirs() }
+            val cacheFile = File(dir, "muyassar_$surahNumber.json")
+
+            // 1) Try local permanent cache first (instant & offline!)
+            if (cacheFile.exists()) {
+                val parsed = parseTafsirJson(runCatching { cacheFile.readText(Charsets.UTF_8) }.getOrNull())
+                if (parsed.isNotEmpty()) return@withContext parsed
+            }
+
+            // 2) Download authentic التفسير الميسر for this Surah
+            val remoteJson = runCatching {
+                val url = URL("https://api.alquran.cloud/v1/surah/$surahNumber/ar.muyassar")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 12000
+                    requestMethod = "GET"
+                }
+                if (conn.responseCode == 200) {
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } else null
+            }.getOrNull()
+
+            if (!remoteJson.isNullOrBlank()) {
+                val parsed = parseTafsirJson(remoteJson)
+                if (parsed.isNotEmpty()) {
+                    runCatching { cacheFile.writeText(remoteJson, Charsets.UTF_8) }
+                    return@withContext parsed
+                }
+            }
+            emptyMap()
+        }
+    }
+
+    private fun parseTafsirJson(raw: String?): Map<Int, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val arr = root.getJSONObject("data").getJSONArray("ayahs")
+            val map = HashMap<Int, String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val num = obj.getInt("numberInSurah")
+                val text = obj.getString("text").trim()
+                if (text.isNotEmpty()) {
+                    map[num] = text
+                }
+            }
+            map
+        }.getOrDefault(emptyMap())
     }
 
     private suspend fun ensureLoaded(context: Context): Map<Int, List<AyahItem>> {
@@ -48,8 +110,6 @@ object QuranOfflineStore {
                             val aObj = ayahsArr.getJSONObject(j)
                             val numInSurah = aObj.getInt("numberInSurah")
                             var rawText = aObj.getString("text").trim()
-                            // Clean leading Basmalah from first ayah of surahs other than Al-Fatihah & At-Tawbah
-                            // because SurahReaderDialog displays the ornate Basmalah header separately.
                             if (numInSurah == 1 && sNum != 1 && sNum != 9) {
                                 val basmalahPrefix = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
                                 if (rawText.startsWith(basmalahPrefix)) {

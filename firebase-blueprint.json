@@ -1,0 +1,253 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile containing PII (full phone, email, location). Readable only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "fullPhone": { "type": "string", "description": "Private full phone number" },
+        "email": { "type": "string", "description": "Private Google account email" },
+        "country": { "type": "string", "description": "Country name" },
+        "governorate": { "type": "string", "description": "Governorate or city" },
+        "useGps": { "type": "boolean", "description": "Whether GPS location was used" },
+        "xp": { "type": "integer", "description": "Total XP points" },
+        "streakDays": { "type": "integer", "description": "Consecutive active days" },
+        "activeAccount": { "type": "boolean", "description": "Admin-controlled account active flag" },
+        "profileCompleted": { "type": "boolean", "description": "Whether initial phone and location profile was saved" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "fullPhone", "country", "governorate", "activeAccount", "profileCompleted"]
+    },
+    "SohbaMember": {
+      "title": "SohbaMember",
+      "description": "Public-to-signed-in Sohba directory entry. Contains NO full phone or email PII — ONLY first 4 phone digits.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phonePrefix4": { "type": "string", "description": "Only first 4 digits of the phone number" },
+        "country": { "type": "string" },
+        "governorate": { "type": "string" },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "activeAccount": { "type": "boolean" },
+        "prayedFajr": { "type": "boolean" },
+        "prayedDhuhr": { "type": "boolean" },
+        "prayedAsr": { "type": "boolean" },
+        "prayedMaghrib": { "type": "boolean" },
+        "prayedIsha": { "type": "boolean" },
+        "lastPrayerDate": { "type": "string" },
+        "avatarIndex": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "phonePrefix4", "country", "governorate", "xp", "activeAccount"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized admin UID registry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Live global editable app configuration and links managed by admin.",
+      "type": "object",
+      "properties": {
+        "configKey": { "type": "string" },
+        "title": { "type": "string" },
+        "value": { "type": "string" },
+        "category": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configKey", "title", "value", "category"]
+    },
+    "DailyTask": {
+      "title": "DailyTask",
+      "description": "Live global daily task managed by admin.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "xpReward": { "type": "integer" },
+        "targetCount": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "activeTask": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "xpReward", "targetCount", "activeTask"]
+    },
+    "DailyProgramPost": {
+      "title": "DailyProgramPost",
+      "description": "Live global daily program item (Hadith, Asmaa, Religious/General Q, Wird, Dhikr) managed by admin.",
+      "type": "object",
+      "properties": {
+        "sectionKey": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "optionsJson": { "type": "string" },
+        "correctOptionIndex": { "type": "integer" },
+        "answerText": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "dateKey": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sectionKey", "title", "body"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Live global announcement broadcast by admin to every device.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "priority": { "type": "string" },
+        "activeAnnouncement": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "activeAnnouncement"]
+    },
+    "PrayerReminder": {
+      "title": "PrayerReminder",
+      "description": "Cross-device prayer reminder (nudge) sent from one Sohba member to another.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "receiverUid": { "type": "string" },
+        "receiverName": { "type": "string" },
+        "prayerKey": { "type": "string", "enum": ["fajr", "dhuhr", "asr", "maghrib", "isha"] },
+        "prayerLabel": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "prayed"] },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "receiverUid", "receiverName", "prayerKey", "prayerLabel", "message", "status", "dateKey"]
+    },
+    "KhatmahMeta": {
+      "title": "KhatmahMeta",
+      "description": "Current shared 30-Juz Khatmah round state.",
+      "type": "object",
+      "properties": {
+        "roundNumber": { "type": "integer" },
+        "completedCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roundNumber", "completedCount"]
+    },
+    "KhatmahJuz": {
+      "title": "KhatmahJuz",
+      "description": "Individual Juz reservation keyed by round and juz (r{round}_j{juz}). Owner-locked once reserved and permanently locked once completed.",
+      "type": "object",
+      "properties": {
+        "roundNumber": { "type": "integer" },
+        "juzNumber": { "type": "integer" },
+        "status": { "type": "string", "enum": ["reserved", "completed"] },
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roundNumber", "juzNumber", "status", "ownerUid", "ownerName"]
+    },
+    "FajrWakeup": {
+      "title": "FajrWakeup",
+      "description": "Global Fajr wake-up call entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "governorate": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["waiting", "prayed"] },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "status", "dateKey"]
+    },
+    "WakeupPing": {
+      "title": "WakeupPing",
+      "description": "Cross-device 'Are you awake?' (مين صاحي؟) ping sent to a Sohba member with live reply status.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "receiverUid": { "type": "string" },
+        "receiverName": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "awake", "prayed", "sleeping"] },
+        "dateKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "receiverUid", "receiverName", "message", "status", "dateKey"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles (owner + admin only)."
+    },
+    "/sohba_directory/{userId}": {
+      "schema": { "$ref": "#/entities/SohbaMember" },
+      "description": "Public-to-signed-in Sohba directory with masked 4-digit phone only."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role documents."
+    },
+    "/app_config/{configKey}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Live global editable app configuration."
+    },
+    "/daily_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/DailyTask" },
+      "description": "Live global daily tasks."
+    },
+    "/daily_program_posts/{postId}": {
+      "schema": { "$ref": "#/entities/DailyProgramPost" },
+      "description": "Live global daily program items."
+    },
+    "/announcements/{annId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Live global announcements."
+    },
+    "/prayer_reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/PrayerReminder" },
+      "description": "Cross-device prayer reminders (sender & receiver & admin only)."
+    },
+    "/khatmah_meta/{docId}": {
+      "schema": { "$ref": "#/entities/KhatmahMeta" },
+      "description": "Current shared Khatmah round metadata."
+    },
+    "/khatmah_juz/{juzKey}": {
+      "schema": { "$ref": "#/entities/KhatmahJuz" },
+      "description": "Round-scoped Juz reservations (r{round}_j{juz})."
+    },
+    "/fajr_wakeup/{entryId}": {
+      "schema": { "$ref": "#/entities/FajrWakeup" },
+      "description": "Global Fajr wake-up entries."
+    },
+    "/wakeup_pings/{pingId}": {
+      "schema": { "$ref": "#/entities/WakeupPing" },
+      "description": "Cross-device 'Are you awake?' pings and replies (sender & receiver & admin only)."
+    }
+  }
+}

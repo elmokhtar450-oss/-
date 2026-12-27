@@ -312,7 +312,8 @@ fun ShareAndCopyRow(
     onCopied: () -> Unit,
     primaryLabel: String? = null,
     primaryIcon: ImageVector? = null,
-    onPrimary: (() -> Unit)? = null
+    onPrimary: (() -> Unit)? = null,
+    onListen: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     Row(
@@ -332,6 +333,14 @@ fun ShareAndCopyRow(
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (onListen != null) {
+            FilledTonalIconButton(
+                onClick = onListen,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            ) {
+                Icon(Icons.Rounded.VolumeUp, contentDescription = "استمع بصوت عربي بالتشكيل")
             }
         }
         FilledTonalIconButton(

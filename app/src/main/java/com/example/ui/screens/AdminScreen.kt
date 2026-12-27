@@ -18,8 +18,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.cloud.CloudAppConfig
 import com.example.data.local.*
 import com.example.data.model.AdminRole
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
@@ -29,7 +31,8 @@ import com.example.ui.theme.MosqueEmerald
 @Composable
 fun AdminScreen(
     vm: SohbaViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    cloudVm: CloudSyncViewModel? = null
 ) {
     BackHandler(onBack = onBack)
 
@@ -44,6 +47,10 @@ fun AdminScreen(
     val appConfigs by vm.appConfigs.collectAsState()
     val dailyPosts by vm.dailyPosts.collectAsState()
     val fajrWakeups by vm.fajrWakeups.collectAsState()
+
+    val cloudUsers by (cloudVm?.adminUsers?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudDir by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
 
     var selectedRole by remember { mutableStateOf(AdminRole.SUPER_ADMIN) }
     var section by remember { mutableIntStateOf(0) }
@@ -123,9 +130,33 @@ fun AdminScreen(
                 0 -> {
                     val loggedCount = history.count { it.statusKey == "on_time" || it.statusKey == "in_mosque" }
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        item {
+                        item(key = "cloud_admin_status") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isLiveCloudAdmin) MosqueEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        if (isLiveCloudAdmin) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                        contentDescription = null,
+                                        tint = if (isLiveCloudAdmin) MosqueEmerald else MaterialTheme.colorScheme.secondary
+                                    )
+                                    Text(
+                                        if (isLiveCloudAdmin) "مزامنة عالمية مفعّلة ✓ كل تعديل هنا يظهر فوراً في كل هاتف حول العالم"
+                                        else "وضع محلي حالياً — سجّل دخولك بحساب المشرف الأساسي (Google) لتفعيل المزامنة العالمية لكل الهواتف",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "stat_row_1") {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                StatCard("الأعضاء النشطون", "${members.count { it.isActive }}", Icons.Rounded.Group, Modifier.weight(1f))
+                                StatCard("حسابات العالم", "${if (cloudUsers.isNotEmpty()) cloudUsers.size else cloudDir.size}", Icons.Rounded.Public, Modifier.weight(1f))
                                 StatCard("المهام اليومية", "${dailyTasks.size}", Icons.Rounded.Checklist, Modifier.weight(1f))
                             }
                         }
@@ -181,12 +212,16 @@ fun AdminScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            vm.adminAddTask(title, desc, category, xpStr.toIntOrNull() ?: 20, selectedRole)
+                                            val xp = xpStr.toIntOrNull() ?: 20
+                                            vm.adminAddTask(title, desc, category, xp, selectedRole)
+                                            if (isLiveCloudAdmin) {
+                                                cloudVm?.adminSaveTask(title, desc, category, xp)
+                                            }
                                             title = ""; desc = ""; xpStr = "25"
                                         },
                                         enabled = title.isNotBlank(),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) { Text("نشر المهمة فوراً") }
+                                    ) { Text(if (isLiveCloudAdmin) "نشر المهمة لكل الهواتف فوراً" else "نشر المهمة فوراً") }
                                 }
                             }
                         }
@@ -432,14 +467,69 @@ fun AdminScreen(
                                 }
                             }
                         }
-                        item {
+                        if (cloudUsers.isNotEmpty()) {
+                            item(key = "world_users_hdr") {
+                                SectionHeader(title = "الحسابات المسجلة حول العالم (${cloudUsers.size})")
+                            }
+                            items(cloudUsers, key = { "world_u_${it.userId}" }) { u ->
+                                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(u.displayName.ifBlank { "عضو جديد" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    "${u.fullPhone.ifBlank { "—" }} • ${u.governorate}، ${u.country}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    "${u.email} • ${u.xp} نقطة • ${if (u.activeAccount) "نشط" else "موقوف"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (u.activeAccount) MosqueEmerald else MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                            Switch(
+                                                checked = u.activeAccount,
+                                                onCheckedChange = { cloudVm?.adminToggleAccountActive(u.userId, it) }
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            TextButton(
+                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, u.xp + 50) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("+50 نقطة") }
+                                            TextButton(
+                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, (u.xp - 20).coerceAtLeast(0)) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("-20 نقطة") }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (cloudDir.isNotEmpty()) {
+                            item(key = "world_dir_hdr") {
+                                SectionHeader(title = "أعضاء الصحبة حول العالم (${cloudDir.size})")
+                            }
+                            items(cloudDir, key = { "world_d_${it.userId}" }) { m ->
+                                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(m.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text("${m.maskedPhoneDisplay()} • ${m.governorate}، ${m.country}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        PillTag("${m.xp} نقطة")
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "local_members_hdr") {
                             SectionHeader(
-                                title = "إدارة حسابات الأعضاء",
+                                title = "إدارة حسابات محلية",
                                 actionLabel = "+ حساب جديد",
                                 onAction = { showAddMember = true }
                             )
                         }
-                        items(members, key = { it.id }) { m ->
+                        items(members, key = { "local_m_${it.id}" }) { m ->
                             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -589,11 +679,14 @@ fun AdminScreen(
                                     Button(
                                         onClick = {
                                             vm.adminSendAnnouncement(title, body, "الجميع", selectedRole)
+                                            if (isLiveCloudAdmin) {
+                                                cloudVm?.adminSaveAnnouncement(title, body, "high")
+                                            }
                                             title = ""; body = ""
                                         },
                                         enabled = title.isNotBlank() && body.isNotBlank(),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) { Text("إرسال الآن") }
+                                    ) { Text(if (isLiveCloudAdmin) "إرسال لكل الهواتف في العالم" else "إرسال الآن") }
                                 }
                             }
                         }
@@ -658,6 +751,9 @@ fun AdminScreen(
             confirmButton = {
                 Button(onClick = {
                     vm.adminUpdateConfig(entry, value, selectedRole)
+                    if (isLiveCloudAdmin) {
+                        cloudVm?.adminSaveConfig(entry.key, entry.labelAr, value, entry.section)
+                    }
                     editingConfig = null
                 }, enabled = value.isNotBlank()) { Text("حفظ وتطبيق فوراً") }
             },

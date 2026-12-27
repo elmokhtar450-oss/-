@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import com.example.data.local.QuranOfflineStore
 import com.example.data.local.SeedData
 import com.example.data.model.AyahItem
 import com.example.data.model.SurahMeta
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.AnimatedFeatureImageCard
 import com.example.ui.components.PillTag
@@ -51,18 +53,34 @@ import com.example.util.ShareHelper
 @Composable
 fun QuranScreen(
     vm: SohbaViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudVm: CloudSyncViewModel? = null
 ) {
     val prefs by vm.prefs.collectAsState()
     val bookmark by vm.bookmark.collectAsState()
     val memorized by vm.memorizedVerses.collectAsState()
     val audioState by vm.audioState.collectAsState()
+    val requestedTarget by vm.requestedQuranTarget.collectAsState()
+    val activeKhatmahReading by (cloudVm?.activeKhatmahReading?.collectAsState() ?: remember { mutableStateOf(null) })
+    val activeCustomWird by vm.activeCustomWirdMode.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var filterTafsirOnly by remember { mutableStateOf(false) }
     var openedSurah by remember { mutableStateOf<SurahMeta?>(null) }
+    var initialAyahNumber by remember { mutableIntStateOf(1) }
     var showReciterDialog by remember { mutableStateOf(false) }
     var showKhatmahDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(requestedTarget) {
+        requestedTarget?.let { (surahNum, ayahNum) ->
+            val target = QuranCatalog.allSurahs.firstOrNull { it.number == surahNum }
+            if (target != null) {
+                initialAyahNumber = ayahNum
+                openedSurah = target
+            }
+            vm.consumeRequestedQuranTarget()
+        }
+    }
 
     val selectedReciter = remember(prefs.selectedReciterId) {
         SeedData.reciters.firstOrNull { it.id == prefs.selectedReciterId } ?: SeedData.reciters.first()
@@ -356,6 +374,18 @@ fun QuranScreen(
     openedSurah?.let { surah ->
         SurahReaderDialog(
             surah = surah,
+            initialAyah = initialAyahNumber,
+            activeKhatmah = activeKhatmahReading,
+            customWirdPages = if (activeCustomWird) prefs.wirdPagesCount else null,
+            onCompleteCustomWird = {
+                vm.completeTodayCustomWird()
+                openedSurah = null
+            },
+            onCompleteKhatmahJuz = { round, juz ->
+                cloudVm?.completeActiveKhatmahJuz(round, juz) {
+                    openedSurah = null
+                }
+            },
             reciterName = selectedReciter.nameAr,
             audioState = audioState,
             playingKey = "quran_${selectedReciter.id}_${surah.number.toString().padStart(3, '0')}",
@@ -363,7 +393,11 @@ fun QuranScreen(
             onToggleMemorized = { ayahNum, isMem -> vm.toggleMemorizedVerse(surah.number, ayahNum, isMem) },
             onBookmark = { ayahNum -> vm.saveBookmark(surah.number, surah.nameAr, ayahNum) },
             onPlayAudio = { vm.toggleRecitation(selectedReciter, surah) },
-            onDismiss = { openedSurah = null }
+            onDismiss = {
+                initialAyahNumber = 1
+                vm.clearActiveCustomWirdMode()
+                openedSurah = null
+            }
         )
     }
 
@@ -453,6 +487,11 @@ fun QuranScreen(
 @Composable
 private fun SurahReaderDialog(
     surah: SurahMeta,
+    initialAyah: Int = 1,
+    activeKhatmah: Pair<Int, Int>? = null,
+    customWirdPages: Int? = null,
+    onCompleteCustomWird: () -> Unit = {},
+    onCompleteKhatmahJuz: (round: Int, juz: Int) -> Unit = { _, _ -> },
     reciterName: String,
     audioState: AudioPlaybackState,
     playingKey: String,
@@ -466,12 +505,26 @@ private fun SurahReaderDialog(
     var showTafsir by remember { mutableStateOf(true) }
     var ayahSearch by remember { mutableStateOf("") }
     var ayahs by remember(surah.number) { mutableStateOf<List<AyahItem>>(emptyList()) }
+    var tafsirMap by remember(surah.number) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var loadingTafsir by remember(surah.number) { mutableStateOf(false) }
     var loading by remember(surah.number) { mutableStateOf(true) }
+    val readerListState = rememberLazyListState()
 
     LaunchedEffect(surah.number) {
         loading = true
-        ayahs = QuranOfflineStore.loadSurahAyahs(context, surah.number)
+        val loaded = QuranOfflineStore.loadSurahAyahs(context, surah.number)
+        ayahs = loaded
         loading = false
+        if (initialAyah > 1) {
+            val targetIdx = loaded.indexOfFirst { it.numberInSurah == initialAyah }
+            if (targetIdx >= 0) {
+                readerListState.scrollToItem((targetIdx + 1).coerceAtLeast(0))
+            }
+        }
+        // Load & permanently cache authentic full-Quran Tafsir (التفسير الميسر)
+        loadingTafsir = true
+        tafsirMap = QuranOfflineStore.loadSurahTafsir(context, surah.number)
+        loadingTafsir = false
     }
 
     val filteredAyahs = remember(ayahs, ayahSearch) {
@@ -544,14 +597,102 @@ private fun SurahReaderDialog(
                     }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .background(MaterialTheme.colorScheme.background),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    if (activeKhatmah != null) {
+                        val (roundNum, juzNum) = activeKhatmah
+                        Surface(
+                            color = MosqueEmerald,
+                            contentColor = Color.White,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "ختمة رقم $roundNum • الجزء $juzNum",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFFCE6B5)
+                                    )
+                                    Text(
+                                        "اضغط عند الانتهاء من قراءة الجزء لإتمامه نهائياً",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.9f)
+                                    )
+                                }
+                                Button(
+                                    onClick = { onCompleteKhatmahJuz(roundNum, juzNum) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFE7BE6A),
+                                        contentColor = Color(0xFF2B1C00)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("complete_khatmah_juz_button")
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("خلّصت الجزء", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                    } else if (customWirdPages != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "وردك اليومي • سورة ${surah.nameAr}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFFCE6B5)
+                                    )
+                                    Text(
+                                        "المطلوب اليوم: $customWirdPages صفحة — اضغط عند الانتهاء",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.9f)
+                                    )
+                                }
+                                Button(
+                                    onClick = onCompleteCustomWird,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFE7BE6A),
+                                        contentColor = Color(0xFF2B1C00)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("complete_custom_wird_button")
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("أتممت وردي", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                    }
+                    if (showTafsir && loadingTafsir) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+                    }
+                    LazyColumn(
+                        state = readerListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     // Decorative Header Card with Basmalah
                     item {
                         Card(
@@ -669,16 +810,18 @@ private fun SurahReaderDialog(
                                     textAlign = TextAlign.Justify,
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                AnimatedVisibility(visible = showTafsir && (ayah.tafsir.isNotBlank() || ayah.reflection.isNotBlank())) {
+                                val mergedTafsir = ayah.tafsir.ifBlank { tafsirMap[ayah.numberInSurah].orEmpty() }
+                                AnimatedVisibility(visible = showTafsir && (mergedTafsir.isNotBlank() || ayah.reflection.isNotBlank())) {
                                     Column {
                                         Spacer(Modifier.height(10.dp))
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                         Spacer(Modifier.height(8.dp))
-                                        if (ayah.tafsir.isNotBlank()) {
+                                        if (mergedTafsir.isNotBlank()) {
                                             Text(
-                                                "التفسير: ${ayah.tafsir}",
+                                                "التفسير الميسر: $mergedTafsir",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                lineHeight = 22.sp
                                             )
                                         }
                                         if (ayah.reflection.isNotBlank()) {
@@ -729,6 +872,7 @@ private fun SurahReaderDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }

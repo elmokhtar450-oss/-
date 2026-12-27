@@ -1,0 +1,494 @@
+package com.example.ui
+
+import android.content.Context
+import android.location.Geocoder
+import android.location.LocationManager
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.cloud.*
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CloudSyncViewModel(
+    private val repo: CloudRepository,
+    val uid: String
+) : ViewModel() {
+
+    val userEmail: String
+        get() = try { Firebase.auth.currentUser?.email.orEmpty() } catch (_: Throwable) { "" }
+
+    val userDisplayFallback: String
+        get() = try { Firebase.auth.currentUser?.displayName.orEmpty() } catch (_: Throwable) { "" }
+
+    val isCloudAdmin: Boolean
+        get() = CloudAuthHelper.isCurrentUserAdmin()
+
+    val userProfile: StateFlow<CloudUserProfile?> = repo.observeUserProfile(uid)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _profileLoaded = MutableStateFlow(false)
+    val profileLoaded: StateFlow<Boolean> = _profileLoaded.asStateFlow()
+
+    val sohbaDirectory: StateFlow<List<CloudSohbaMember>> = repo.observeSohbaDirectory()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val adminUsers: StateFlow<List<CloudUserProfile>> =
+        if (isCloudAdmin) {
+            repo.observeAllUserProfilesForAdmin()
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        } else {
+            MutableStateFlow(emptyList())
+        }
+
+    val appConfigs: StateFlow<List<CloudAppConfig>> = repo.observeAppConfig()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val configMap: StateFlow<Map<String, String>> = appConfigs
+        .map { list -> list.associate { it.configKey to it.value } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val dailyTasks: StateFlow<List<CloudDailyTask>> = repo.observeDailyTasks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val dailyProgramPosts: StateFlow<List<CloudDailyProgramPost>> = repo.observeDailyProgramPosts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val announcements: StateFlow<List<CloudAnnouncement>> = repo.observeAnnouncements()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val incomingReminders: StateFlow<List<CloudPrayerReminder>> = repo.observeIncomingReminders(uid)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sentReminders: StateFlow<List<CloudPrayerReminder>> = repo.observeSentReminders(uid)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pendingIncomingReminders: StateFlow<List<CloudPrayerReminder>> = incomingReminders
+        .map { list -> list.filter { it.status == "pending" } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val khatmahMeta: StateFlow<CloudKhatmahMeta> = repo.observeKhatmahMeta()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), CloudKhatmahMeta())
+
+    val khatmahJuzMap: StateFlow<Map<Int, CloudKhatmahJuz>> = khatmahMeta
+        .flatMapLatest { meta -> repo.observeKhatmahJuz(meta.roundNumber) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val fajrWakeups: StateFlow<List<CloudFajrWakeup>> = repo.observeFajrWakeupEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val incomingWakeupPings: StateFlow<List<CloudWakeupPing>> = repo.observeIncomingWakeupPings(uid)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sentWakeupPings: StateFlow<List<CloudWakeupPing>> = repo.observeSentWakeupPings(uid)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pendingWakeupPings: StateFlow<List<CloudWakeupPing>> = incomingWakeupPings
+        .map { list -> list.filter { it.status == "pending" } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _isSaving = MutableStateFlow(false)
+    val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    // Track per-member cooldown (3 seconds) after sending a prayer reminder
+    private val _reminderCooldownMap = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val reminderCooldownMap: StateFlow<Map<String, Long>> = _reminderCooldownMap.asStateFlow()
+
+    // When a user reserves or opens their reserved Juz, open Quran directly at that Surah/Ayah
+    private val _activeKhatmahReading = MutableStateFlow<Pair<Int, Int>?>(null) // round to juz
+    val activeKhatmahReading: StateFlow<Pair<Int, Int>?> = _activeKhatmahReading.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repo.observeUserProfile(uid).firstOrNull()
+            _profileLoaded.value = true
+        }
+    }
+
+    fun consumeFeedback() {
+        _feedbackMessage.value = null
+    }
+
+    fun postFeedback(msg: String) {
+        _feedbackMessage.value = msg
+    }
+
+    fun saveCompletedProfile(
+        displayName: String,
+        fullPhone: String,
+        country: String,
+        governorate: String,
+        useGps: Boolean,
+        xp: Int,
+        streakDays: Int,
+        avatarIndex: Int,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val existing = userProfile.value
+            val result = repo.saveUserProfileAndDirectory(
+                uid = uid,
+                displayName = displayName,
+                fullPhone = fullPhone,
+                email = userEmail,
+                country = country,
+                governorate = governorate,
+                useGps = useGps,
+                xp = existing?.xp ?: xp,
+                streakDays = existing?.streakDays ?: streakDays,
+                avatarIndex = avatarIndex,
+                existingActiveAccount = existing?.activeAccount ?: true,
+                isNewProfile = (existing == null)
+            )
+            _isSaving.value = false
+            result.onSuccess {
+                _feedbackMessage.value = "تم حفظ حسابك وظهورك في قائمة الصحبة العالمية 🤍"
+                onDone()
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
+    @Suppress("MissingPermission")
+    fun detectCountryAndGovernorate(
+        context: Context,
+        onDetected: (country: String, governorate: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                        ?: return@runCatching null
+                    val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                        ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                        ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+                        ?: return@runCatching null
+                    val geocoder = Geocoder(context, Locale("ar"))
+                    @Suppress("DEPRECATION")
+                    val list = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)
+                    val addr = list?.firstOrNull()
+                    if (addr != null) {
+                        val country = addr.countryName.orEmpty().ifBlank { "مصر" }
+                        val gov = addr.adminArea.orEmpty()
+                            .ifBlank { addr.locality.orEmpty() }
+                            .ifBlank { "القاهرة" }
+                        country to gov
+                    } else null
+                }.getOrNull()
+            }
+            if (result != null) {
+                onDetected(result.first, result.second)
+                _feedbackMessage.value = "تم تحديد الموقع: ${result.second}، ${result.first}"
+            } else {
+                _feedbackMessage.value = "تعذر تحديد موقعك تلقائياً — اختر البلد والمحافظة يدوياً"
+            }
+        }
+    }
+
+    fun syncPrayerCheck(prayerKey: String, prayed: Boolean, xp: Int, streakDays: Int) {
+        val profile = userProfile.value ?: return
+        if (!profile.profileCompleted) return
+        viewModelScope.launch {
+            repo.syncPrayerStatusToDirectory(
+                uid = uid,
+                prayerKey = prayerKey,
+                prayed = prayed,
+                dateKey = CloudConstants.todayDateKey(),
+                xp = xp,
+                streakDays = streakDays
+            )
+        }
+    }
+
+    fun sendPrayerReminder(
+        receiver: CloudSohbaMember,
+        prayer: PrayerOptionItem,
+        customMessage: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val myName = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
+            ?: userDisplayFallback.ifBlank { "عضو الصحبة" }
+
+        // Enforce 3-second cooldown feedback before re-reminding same member
+        val now = System.currentTimeMillis()
+        val lastSent = _reminderCooldownMap.value[receiver.userId] ?: 0L
+        if (now - lastSent < 3000L) {
+            _feedbackMessage.value = "انتظر ثواني قبل إرسال تذكير آخر"
+            return
+        }
+
+        // Prevent reminding someone who already prayed that prayer today
+        val today = CloudConstants.todayDateKey()
+        if (receiver.hasPrayedToday(prayer.key, today)) {
+            _feedbackMessage.value = "ما شاء الله! ${receiver.displayName} سجّل صلاة ${prayer.labelAr} بالفعل 🤍"
+            return
+        }
+
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repo.sendPrayerReminder(
+                senderUid = uid,
+                senderName = myName,
+                receiverUid = receiver.userId,
+                receiverName = receiver.displayName,
+                prayerKey = prayer.key,
+                prayerLabel = prayer.labelAr,
+                message = customMessage.ifBlank { prayer.defaultMsg }
+            )
+            _isSaving.value = false
+            res.onSuccess {
+                _reminderCooldownMap.value = _reminderCooldownMap.value + (receiver.userId to System.currentTimeMillis())
+                _feedbackMessage.value = "تم إرسال تذكير صلاة ${prayer.labelAr} إلى ${receiver.displayName} 🤍"
+                onSuccess()
+                delay(3100L)
+                _reminderCooldownMap.value = _reminderCooldownMap.value - receiver.userId
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
+    fun acknowledgePrayerReminder(
+        reminder: CloudPrayerReminder,
+        onPrayedLocally: (prayerKey: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repo.markReminderPrayed(reminder.id)
+            res.onSuccess {
+                onPrayedLocally(reminder.prayerKey)
+                // Also acknowledge any other pending reminders for the same prayer today
+                val today = CloudConstants.todayDateKey()
+                incomingReminders.value
+                    .filter { it.id != reminder.id && it.status == "pending" && it.prayerKey == reminder.prayerKey && it.dateKey == today }
+                    .forEach { extra ->
+                        repo.markReminderPrayed(extra.id)
+                    }
+                _feedbackMessage.value = "تقبل الله صلاة ${reminder.prayerLabel}! لن تصلك تذكيرات لها مجدداً اليوم 🤍"
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
+    // --- Shared 30-Juz Owner-Locked Auto-Rolling Khatmah ---
+
+    fun onTapKhatmahJuz(
+        juzNumber: Int,
+        onOpenQuranAtJuz: (surahNumber: Int, ayahNumber: Int) -> Unit
+    ) {
+        val round = khatmahMeta.value.roundNumber
+        val existing = khatmahJuzMap.value[juzNumber]
+        val myName = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
+            ?: userDisplayFallback.ifBlank { "عضو الصحبة" }
+
+        when {
+            existing == null || existing.status == "available" -> {
+                viewModelScope.launch {
+                    val res = repo.reserveJuz(round, juzNumber, uid, myName)
+                    res.onSuccess {
+                        _activeKhatmahReading.value = round to juzNumber
+                        val target = CloudConstants.JUZ_START_MAP[juzNumber] ?: (1 to 1)
+                        _feedbackMessage.value = "تم حجز الجزء $juzNumber باسمك! جاري فتح المصحف..."
+                        onOpenQuranAtJuz(target.first, target.second)
+                    }.onFailure { e ->
+                        _feedbackMessage.value = friendlyCloudErrorAr(e)
+                    }
+                }
+            }
+            existing.status == "reserved" && existing.ownerUid == uid -> {
+                _activeKhatmahReading.value = round to juzNumber
+                val target = CloudConstants.JUZ_START_MAP[juzNumber] ?: (1 to 1)
+                onOpenQuranAtJuz(target.first, target.second)
+            }
+            existing.status == "reserved" -> {
+                _feedbackMessage.value = "الجزء $juzNumber محجوز لـ ${existing.ownerName} ولا يمكن لأحد التعديل عليه"
+            }
+            existing.status == "completed" -> {
+                _feedbackMessage.value = "الجزء $juzNumber مكتمل ومغلق نهائياً ✓"
+            }
+        }
+    }
+
+    fun completeActiveKhatmahJuz(roundNumber: Int, juzNumber: Int, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repo.completeJuzAndAutoRollover(roundNumber, juzNumber, uid)
+            _isSaving.value = false
+            res.onSuccess { rolledOver ->
+                if (_activeKhatmahReading.value == (roundNumber to juzNumber)) {
+                    _activeKhatmahReading.value = null
+                }
+                _feedbackMessage.value = if (rolledOver) {
+                    "ما شاء الله تبارك الله! اكتملت الختمة الـ ٣٠ جزء بالكامل 🎉 وبدأت ختمة جماعية جديدة تلقائياً!"
+                } else {
+                    "تقبل الله! تم إتمام الجزء $juzNumber وشطبه من الختمة نهائياً ✓"
+                }
+                onDone()
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
+    fun clearActiveKhatmahReading() {
+        _activeKhatmahReading.value = null
+    }
+
+    // --- Admin Live Global Actions ---
+
+    fun adminSaveConfig(key: String, title: String, value: String, category: String) {
+        viewModelScope.launch {
+            val res = repo.saveAppConfig(key, title, value, category, uid)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم نشر التعديل لكل المستخدمين في العالم فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminSaveTask(title: String, desc: String, category: String, xpReward: Int) {
+        viewModelScope.launch {
+            val res = repo.saveDailyTask(
+                CloudDailyTask(
+                    title = title,
+                    description = desc,
+                    category = category,
+                    xpReward = xpReward,
+                    targetCount = 1,
+                    sortOrder = dailyTasks.value.size + 1,
+                    activeTask = true
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم نشر المهمة لكل الهواتف في العالم فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminDeleteTask(taskId: String) {
+        viewModelScope.launch {
+            val res = repo.deleteDailyTask(taskId)
+            _feedbackMessage.value = if (res.isSuccess) "تم حذف المهمة عالمياً" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminSaveAnnouncement(title: String, body: String, priority: String = "normal") {
+        viewModelScope.launch {
+            val res = repo.saveAnnouncement(title, body, priority, uid)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم نشر الإشعار العام لكل المستخدمين ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminDeleteAnnouncement(annId: String) {
+        viewModelScope.launch {
+            val res = repo.deleteAnnouncement(annId)
+            _feedbackMessage.value = if (res.isSuccess) "تم حذف الإشعار" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminSaveDailyProgramPost(
+        sectionKey: String,
+        title: String,
+        body: String,
+        subtitle: String,
+        optionsJson: String,
+        correctIndex: Int
+    ) {
+        viewModelScope.launch {
+            val res = repo.saveDailyProgramPost(
+                CloudDailyProgramPost(
+                    sectionKey = sectionKey,
+                    title = title,
+                    body = body,
+                    subtitle = subtitle,
+                    optionsJson = optionsJson,
+                    correctOptionIndex = correctIndex,
+                    sortOrder = dailyProgramPosts.value.size + 1
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم نشر البند لكل الأجهزة في العالم فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminDeleteDailyProgramPost(postId: String) {
+        viewModelScope.launch {
+            val res = repo.deleteDailyProgramPost(postId)
+            _feedbackMessage.value = if (res.isSuccess) "تم الحذف عالمياً" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminToggleAccountActive(targetUid: String, active: Boolean) {
+        viewModelScope.launch {
+            val res = repo.adminSetAccountActive(targetUid, active)
+            _feedbackMessage.value = if (res.isSuccess) {
+                if (active) "تم تفعيل الحساب" else "تم إيقاف الحساب"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminUpdateMemberXp(targetUid: String, newXp: Int) {
+        viewModelScope.launch {
+            val res = repo.adminUpdateMemberXp(targetUid, newXp)
+            _feedbackMessage.value = if (res.isSuccess) "تم تعديل النقاط عالمياً" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun postFajrWakeupGlobal(message: String, status: String = "waiting") {
+        val prof = userProfile.value ?: return
+        viewModelScope.launch {
+            val res = repo.postFajrWakeup(uid, prof.displayName, prof.governorate, message, status)
+            _feedbackMessage.value = if (res.isSuccess) "تم نشر نداء الفجر للجميع 🤍" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun sendWakeupPing(receiver: CloudSohbaMember, message: String = "أنت صاحي ولا لأ عشان صلاة الفجر؟ 🤍") {
+        val myName = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
+            ?: userDisplayFallback.ifBlank { "عضو الصحبة" }
+        viewModelScope.launch {
+            val res = repo.sendWakeupPing(
+                senderUid = uid,
+                senderName = myName,
+                receiverUid = receiver.userId,
+                receiverName = receiver.displayName,
+                message = message
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم إرسال سؤال «أنت صاحي؟» إلى ${receiver.displayName} — بانتظار رده!"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun replyWakeupPing(ping: CloudWakeupPing, status: String, onPrayedLocally: () -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repo.replyWakeupPing(ping.id, status)
+            res.onSuccess {
+                if (status == "prayed") onPrayedLocally()
+                val label = when (status) {
+                    "awake" -> "تم إبلاغ ${ping.senderName} إنك صاحي ☀️"
+                    "prayed" -> "تقبل الله الفجر! تم إبلاغ ${ping.senderName} ✓"
+                    else -> "تم إبلاغ ${ping.senderName} إنك نايم شوية 😴"
+                }
+                _feedbackMessage.value = label
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+}

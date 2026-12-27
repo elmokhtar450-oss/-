@@ -9,14 +9,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -26,26 +21,39 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.cloud.CloudAuthHelper
+import com.example.data.cloud.CloudConstants
+import com.example.data.cloud.CloudPrayerReminder
+import com.example.data.cloud.CloudRepository
+import com.example.data.cloud.CloudWakeupPing
 import com.example.data.local.SohbaDatabase
+import com.example.data.model.PrayerStatus
+import com.example.notifications.ReminderNotifier
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.MainTab
 import com.example.ui.SohbaViewModel
 import com.example.ui.SubScreen
 import com.example.ui.screens.*
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import com.example.ui.theme.MosqueEmerald
 import com.example.ui.theme.SohbaTheme
 import com.example.util.AudioHelper
 import com.example.util.AudioPlaybackState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,8 +63,31 @@ class MainActivity : ComponentActivity() {
             val vm: SohbaViewModel = viewModel()
             val prefs by vm.prefs.collectAsState()
             val prefsLoaded by vm.prefsLoaded.collectAsState()
-            val configMap by vm.configMap.collectAsState()
+            val localConfigMap by vm.configMap.collectAsState()
             val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+
+            // Observe Firebase Auth state live
+            var currentUid by remember { mutableStateOf(Firebase.auth.currentUser?.uid) }
+            var authCheckDone by remember { mutableStateOf(currentUid != null) }
+            var isGoogleLoading by remember { mutableStateOf(false) }
+            var authError by remember { mutableStateOf<String?>(null) }
+
+            DisposableEffect(Unit) {
+                val listener = FirebaseAuth.AuthStateListener { auth ->
+                    currentUid = auth.currentUser?.uid
+                }
+                Firebase.auth.addAuthStateListener(listener)
+                onDispose { Firebase.auth.removeAuthStateListener(listener) }
+            }
+
+            LaunchedEffect(Unit) {
+                if (Firebase.auth.currentUser == null) {
+                    CloudAuthHelper.attemptSilentAutoSignIn(context)
+                    currentUid = Firebase.auth.currentUser?.uid
+                }
+                authCheckDone = true
+            }
 
             val subScreen by vm.subScreen.collectAsState()
             var notifGranted by remember {
@@ -85,23 +116,29 @@ class MainActivity : ComponentActivity() {
                 fontScale = prefs.fontScale,
                 highContrast = prefs.highContrast
             ) {
+                val uid = currentUid
                 when {
-                    !prefsLoaded -> {
+                    !prefsLoaded || !authCheckDone -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                     }
-                    subScreen == SubScreen.Admin && !prefs.isLoggedIn -> {
-                        AdminScreen(vm = vm, onBack = { vm.closeSubScreen() })
+                    subScreen == SubScreen.Admin && uid == null -> {
+                        AdminScreen(vm = vm, onBack = { vm.closeSubScreen() }, cloudVm = null)
                     }
-                    !prefs.isLoggedIn -> {
+                    uid == null -> {
                         LoginScreen(
-                            appTitle = configMap["app_title"] ?: "الصحبة الصالحة",
-                            initialName = prefs.userName,
-                            initialContact = prefs.userPhoneOrEmail,
-                            initialCityId = prefs.cityId,
-                            onLoginSuccess = { name, contact, cityId, avatar ->
-                                vm.completeLogin(name, contact, cityId, avatar)
+                            appTitle = localConfigMap["app_title"] ?: "الصحبة الصالحة",
+                            isGoogleLoading = isGoogleLoading,
+                            authError = authError,
+                            onGoogleSignInClick = {
+                                scope.launch {
+                                    isGoogleLoading = true
+                                    authError = null
+                                    val res = CloudAuthHelper.signInWithGoogle(context)
+                                    isGoogleLoading = false
+                                    res.onFailure { authError = it.message }
+                                }
                             },
                             onAdminVerify = { adminName, password ->
                                 vm.verifyAndOpenAdmin(adminName, password)
@@ -109,34 +146,160 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     else -> {
-                        SohbaRootApp(vm)
-                        // First-entry Notification Permission Gate (Android 13+)
-                        if (!notifGranted && !prefs.notifPromptDismissed && subScreen == SubScreen.None) {
-                            NotificationGateDialog(
-                                onAllow = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        notifGranted = true
-                                        vm.dismissNotifPrompt()
+                        key(uid) {
+                            val cloudVm: CloudSyncViewModel = viewModel(
+                                key = "cloud_$uid",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        CloudSyncViewModel(
+                                            repo = CloudRepository.getInstance(context),
+                                            uid = uid
+                                        )
                                     }
-                                },
-                                onLater = { vm.dismissNotifPrompt() }
+                                }
                             )
-                        } else if (prefs.showWelcomeAfterLogin && (notifGranted || prefs.notifPromptDismissed)) {
-                            WelcomeGroupDialog(
-                                userName = prefs.userName,
-                                welcomeTitle = configMap["welcome_title"] ?: "أهلاً بك في الصحبة الصالحة 🤍",
-                                welcomeMessage = configMap["welcome_message"]
-                                    ?: "نورت عائلة الصحبة الصالحة! انضم الآن إلى جروب واتساب الرسمي لتذكير بعضنا بالصلاة والورد اليومي.",
-                                whatsappUrl = configMap["whatsapp_url"] ?: SohbaDatabase.DEFAULT_WHATSAPP_URL,
-                                onJoinWhatsApp = {
-                                    vm.openWhatsAppGroup(context)
-                                    vm.dismissWelcome()
-                                },
-                                onCopyLink = { vm.showToast("تم نسخ رابط جروب الواتساب بنجاح") },
-                                onDismiss = { vm.dismissWelcome() }
-                            )
+                            val profileLoaded by cloudVm.profileLoaded.collectAsState()
+                            val userProfile by cloudVm.userProfile.collectAsState()
+                            val cloudConfigMap by cloudVm.configMap.collectAsState()
+                            val cloudFeedback by cloudVm.feedbackMessage.collectAsState()
+                            val isSavingProfile by cloudVm.isSaving.collectAsState()
+                            val pendingReminders by cloudVm.pendingIncomingReminders.collectAsState()
+                            val pendingWakeupPings by cloudVm.pendingWakeupPings.collectAsState()
+                            val todayPrayers by vm.todayPrayers.collectAsState()
+
+                            val mergedConfig = remember(localConfigMap, cloudConfigMap) {
+                                localConfigMap + cloudConfigMap
+                            }
+
+                            // Mirror cloud feedback into app snackbar
+                            LaunchedEffect(cloudFeedback) {
+                                cloudFeedback?.let {
+                                    vm.showToast(it)
+                                    cloudVm.consumeFeedback()
+                                }
+                            }
+
+                            // Notify on newly arrived cross-device prayer reminders
+                            val notifiedIds = remember { mutableStateListOf<String>() }
+                            LaunchedEffect(pendingReminders) {
+                                pendingReminders.forEach { rem ->
+                                    if (rem.id.isNotBlank() && rem.id !in notifiedIds) {
+                                        notifiedIds.add(rem.id)
+                                        ReminderNotifier.showNotification(
+                                            context,
+                                            ReminderNotifier.CHANNEL_PRAYER,
+                                            4000 + (rem.id.hashCode() and 0x7FFF),
+                                            "تذكير بصلاة ${rem.prayerLabel} من ${rem.senderName}",
+                                            rem.message
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Notify on newly arrived "Are you awake?" (مين صاحي؟) pings
+                            val notifiedWakeupIds = remember { mutableStateListOf<String>() }
+                            LaunchedEffect(pendingWakeupPings) {
+                                pendingWakeupPings.forEach { ping ->
+                                    if (ping.id.isNotBlank() && ping.id !in notifiedWakeupIds) {
+                                        notifiedWakeupIds.add(ping.id)
+                                        ReminderNotifier.showNotification(
+                                            context,
+                                            ReminderNotifier.CHANNEL_PRAYER,
+                                            5000 + (ping.id.hashCode() and 0x7FFF),
+                                            "مين صاحي؟ سؤال من ${ping.senderName}",
+                                            ping.message
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Sync today's prayer checkmarks live to worldwide Sohba directory
+                            LaunchedEffect(todayPrayers, userProfile?.profileCompleted) {
+                                if (userProfile?.profileCompleted == true) {
+                                    todayPrayers.forEach { log ->
+                                        val prayed = log.statusKey == PrayerStatus.ON_TIME.key ||
+                                            log.statusKey == PrayerStatus.IN_MOSQUE.key
+                                        if (prayed) {
+                                            cloudVm.syncPrayerCheck(
+                                                prayerKey = log.prayerKey,
+                                                prayed = true,
+                                                xp = prefs.totalXp,
+                                                streakDays = prefs.streakDays
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            when {
+                                !profileLoaded -> {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                }
+                                userProfile == null || userProfile?.profileCompleted != true -> {
+                                    CompleteProfileScreen(
+                                        appTitle = mergedConfig["app_title"] ?: "الصحبة الصالحة",
+                                        initialName = cloudVm.userDisplayFallback.ifBlank { prefs.userName },
+                                        isSaving = isSavingProfile,
+                                        onDetectGps = { ctx, onDetected ->
+                                            cloudVm.detectCountryAndGovernorate(ctx, onDetected)
+                                        },
+                                        onSaveProfile = { name, phone, country, gov, useGps, avatar ->
+                                            cloudVm.saveCompletedProfile(
+                                                displayName = name,
+                                                fullPhone = phone,
+                                                country = country,
+                                                governorate = gov,
+                                                useGps = useGps,
+                                                xp = prefs.totalXp,
+                                                streakDays = prefs.streakDays,
+                                                avatarIndex = avatar
+                                            ) {
+                                                vm.completeLogin(name, CloudConstants.extractFirstFourDigits(phone), prefs.cityId, avatar)
+                                            }
+                                        },
+                                        onSignOut = {
+                                            scope.launch { CloudAuthHelper.signOutCloud(context) }
+                                        }
+                                    )
+                                }
+                                else -> {
+                                    SohbaRootApp(
+                                        vm = vm,
+                                        cloudVm = cloudVm,
+                                        pendingReminders = pendingReminders,
+                                        pendingWakeupPings = pendingWakeupPings
+                                    )
+                                    if (!notifGranted && !prefs.notifPromptDismissed && subScreen == SubScreen.None) {
+                                        NotificationGateDialog(
+                                            onAllow = {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                } else {
+                                                    notifGranted = true
+                                                    vm.dismissNotifPrompt()
+                                                }
+                                            },
+                                            onLater = { vm.dismissNotifPrompt() }
+                                        )
+                                    } else if (prefs.showWelcomeAfterLogin && (notifGranted || prefs.notifPromptDismissed)) {
+                                        WelcomeGroupDialog(
+                                            userName = userProfile?.displayName?.ifBlank { prefs.userName } ?: prefs.userName,
+                                            welcomeTitle = mergedConfig["welcome_title"] ?: "أهلاً بك في الصحبة الصالحة 🤍",
+                                            welcomeMessage = mergedConfig["welcome_message"]
+                                                ?: "نورت عائلة الصحبة الصالحة! انضم الآن إلى جروب واتساب الرسمي لتذكير بعضنا بالصلاة والورد اليومي.",
+                                            whatsappUrl = mergedConfig["whatsapp_url"] ?: SohbaDatabase.DEFAULT_WHATSAPP_URL,
+                                            onJoinWhatsApp = {
+                                                vm.openWhatsAppGroup(context)
+                                                vm.dismissWelcome()
+                                            },
+                                            onCopyLink = { vm.showToast("تم نسخ رابط جروب الواتساب بنجاح") },
+                                            onDismiss = { vm.dismissWelcome() }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -174,10 +337,10 @@ private fun NotificationGateDialog(
                 )
                 listOf(
                     "• تذكير قبل كل صلاة (الخمس صلوات)",
+                    "• تذكيرات الصحبة المباشرة من أصدقائك",
                     "• نداء الفجر: مين صاحي ومنبه الاستيقاظ",
                     "• تذكير صيام يوم الإثنين والخميس",
-                    "• الصلاة على النبي ﷺ يوم الجمعة",
-                    "• أذكار ٣ مرات يومياً (صباح، ظهر، مساء)"
+                    "• الصلاة على النبي ﷺ يوم الجمعة"
                 ).forEach { line ->
                     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -216,7 +379,12 @@ private val navDestinations = listOf(
 )
 
 @Composable
-private fun SohbaRootApp(vm: SohbaViewModel) {
+private fun SohbaRootApp(
+    vm: SohbaViewModel,
+    cloudVm: CloudSyncViewModel,
+    pendingReminders: List<CloudPrayerReminder>,
+    pendingWakeupPings: List<CloudWakeupPing>
+) {
     val currentTab by vm.currentTab.collectAsState()
     val subScreen by vm.subScreen.collectAsState()
     val toast by vm.toastMessage.collectAsState()
@@ -232,7 +400,7 @@ private fun SohbaRootApp(vm: SohbaViewModel) {
 
     when (val sub = subScreen) {
         SubScreen.Qibla -> QiblaScreen(vm = vm, onBack = { vm.closeSubScreen() })
-        SubScreen.Admin -> AdminScreen(vm = vm, onBack = { vm.closeSubScreen() })
+        SubScreen.Admin -> AdminScreen(vm = vm, onBack = { vm.closeSubScreen() }, cloudVm = cloudVm)
         is SubScreen.QuizPlay -> QuizPlayScreen(
             vm = vm,
             quiz = sub.quiz,
@@ -245,6 +413,158 @@ private fun SohbaRootApp(vm: SohbaViewModel) {
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     contentWindowInsets = WindowInsets.safeDrawing,
+                    topBar = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (pendingReminders.isNotEmpty() || pendingWakeupPings.isNotEmpty()) {
+                                        Modifier.statusBarsPadding()
+                                    } else Modifier
+                                )
+                        ) {
+                            // Persistent Active Cross-Device Prayer Reminder Banner until recipient taps "أنا صليت"
+                            AnimatedVisibility(
+                                visible = pendingReminders.isNotEmpty(),
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                val topRem = pendingReminders.firstOrNull()
+                                if (topRem != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    "تذكير بصلاة ${topRem.prayerLabel} • ${topRem.senderName}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    topRem.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    cloudVm.acknowledgePrayerReminder(topRem) { prayerKey ->
+                                                        vm.logPrayerByKey(prayerKey)
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MosqueEmerald,
+                                                    contentColor = Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("banner_i_prayed_button")
+                                            ) {
+                                                Text("أنا صليت ✓", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Live "مين صاحي؟" (Are you awake?) Reply Banner
+                            AnimatedVisibility(
+                                visible = pendingWakeupPings.isNotEmpty(),
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                val topPing = pendingWakeupPings.firstOrNull()
+                                if (topPing != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.WbTwilight,
+                                                    contentDescription = "نداء مين صاحي",
+                                                    tint = MaterialTheme.colorScheme.tertiary
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        "مين صاحي؟ • ${topPing.senderName}",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        topPing.message,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                FilledTonalButton(
+                                                    onClick = { cloudVm.replyWakeupPing(topPing, "awake") },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("banner_wakeup_awake_btn")
+                                                ) {
+                                                    Text("صاحي ☀️", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        cloudVm.replyWakeupPing(topPing, "prayed") {
+                                                            vm.logPrayerByKey("fajr")
+                                                        }
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MosqueEmerald,
+                                                        contentColor = Color.White
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("banner_wakeup_prayed_btn")
+                                                ) {
+                                                    Text("صلّيت ✓", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { cloudVm.replyWakeupPing(topPing, "sleeping") },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("banner_wakeup_sleep_btn")
+                                                ) {
+                                                    Text("نايم 😴", fontWeight = FontWeight.Bold, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
                     bottomBar = {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AnimatedVisibility(
@@ -257,8 +577,10 @@ private fun SohbaRootApp(vm: SohbaViewModel) {
                                     onPlayPause = {
                                         if (audioState.isPlaying) vm.audio.pause()
                                         else if (audioState.isPaused) vm.audio.resume()
+                                        else if (audioState.isError) vm.audio.retryLastStream()
                                         else vm.audio.stop()
                                     },
+                                    onRetry = { vm.audio.retryLastStream() },
                                     onStop = { vm.audio.stop() }
                                 )
                             }
@@ -328,9 +650,9 @@ private fun SohbaRootApp(vm: SohbaViewModel) {
                             ) { tab ->
                                 when (tab) {
                                     MainTab.PRAYERS -> PrayersScreen(vm, contentMod)
-                                    MainTab.QURAN -> QuranScreen(vm, contentMod)
+                                    MainTab.QURAN -> QuranScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                     MainTab.ADHKAR -> AdhkarScreen(vm, contentMod)
-                                    MainTab.SOHBA -> SohbaScreen(vm, contentMod)
+                                    MainTab.SOHBA -> SohbaScreen(vm = vm, cloudVm = cloudVm, modifier = contentMod)
                                     MainTab.PROFILE -> ProfileScreen(vm, contentMod)
                                 }
                             }
@@ -346,6 +668,7 @@ private fun SohbaRootApp(vm: SohbaViewModel) {
 private fun MiniAudioPlayerBar(
     state: AudioPlaybackState,
     onPlayPause: () -> Unit,
+    onRetry: () -> Unit,
     onStop: () -> Unit
 ) {
     val container = if (state.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
@@ -403,7 +726,15 @@ private fun MiniAudioPlayerBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!state.isError && state.activeKey != null) {
+                if (state.isError) {
+                    IconButton(onClick = onRetry) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = "إعادة محاولة تشغيل الصوت",
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                } else if (state.activeKey != null) {
                     IconButton(onClick = onPlayPause) {
                         Icon(
                             if (state.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
@@ -419,4 +750,3 @@ private fun MiniAudioPlayerBar(
         }
     }
 }
-
