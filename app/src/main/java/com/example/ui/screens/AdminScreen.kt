@@ -42,10 +42,12 @@ fun AdminScreen(
     val history by vm.prayerHistory.collectAsState()
     val dailyTasks by vm.dailyTasks.collectAsState()
     val appConfigs by vm.appConfigs.collectAsState()
+    val dailyPosts by vm.dailyPosts.collectAsState()
+    val fajrWakeups by vm.fajrWakeups.collectAsState()
 
     var selectedRole by remember { mutableStateOf(AdminRole.SUPER_ADMIN) }
     var section by remember { mutableIntStateOf(0) }
-    val tabs = listOf("التحليلات", "المهام", "نصوص التطبيق", "الحسابات", "الأذكار", "المسابقات", "الإشعارات", "السجل")
+    val tabs = listOf("التحليلات", "المهام", "البرنامج اليومي", "نداء الفجر", "نصوص التطبيق", "الحسابات", "الأذكار", "المسابقات", "الإشعارات", "السجل")
 
     var editingConfig by remember { mutableStateOf<AppConfigEntity?>(null) }
     var editingMember by remember { mutableStateOf<SohbaMemberEntity?>(null) }
@@ -133,7 +135,13 @@ fun AdminScreen(
                                 StatCard("المسابقات", "${quizzes.size}", Icons.Rounded.EmojiEvents, Modifier.weight(1f))
                             }
                         }
-                        item {
+                        item(key = "stat_row_3") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                StatCard("بنود البرنامج اليومي", "${dailyPosts.size}", Icons.Rounded.AutoAwesome, Modifier.weight(1f))
+                                StatCard("قائمة إيقاظ الفجر", "${fajrWakeups.size}", Icons.Rounded.AlarmOn, Modifier.weight(1f))
+                            }
+                        }
+                        item(key = "stat_row_4") {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 StatCard("نصوص قابلة للتعديل", "${appConfigs.size}", Icons.Rounded.EditNote, Modifier.weight(1f))
                                 StatCard("صلوات مسجلة", "$loggedCount", Icons.Rounded.Mosque, Modifier.weight(1f))
@@ -182,7 +190,7 @@ fun AdminScreen(
                                 }
                             }
                         }
-                        items(dailyTasks, key = { it.id }) { t ->
+                        items(dailyTasks, key = { "task_${it.id}" }) { t ->
                             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
@@ -198,16 +206,187 @@ fun AdminScreen(
                     }
                 }
 
-                // Live Editable App Copy (كل كلمة وكل حرف!)
+                // Daily 15-Item Program Manager (أضف أي شيء للبرنامج اليومي!)
                 2 -> {
+                    val types = listOf(
+                        "hadith" to "حديث اليوم",
+                        "allah_name" to "اسم من أسماء الله",
+                        "quiz_religion" to "سؤال ديني",
+                        "quiz_general" to "سؤال معلومات عامة",
+                        "wird" to "ورد يومي",
+                        "dhikr_3x" to "ذكر ٣ مرات"
+                    )
+                    var selectedTypeIdx by remember { mutableIntStateOf(0) }
+                    val selectedType = types[selectedTypeIdx]
+                    val isQuestion = selectedType.first == "quiz_religion" || selectedType.first == "quiz_general"
+                    val isDhikr3x = selectedType.first == "dhikr_3x"
+
+                    var title by remember { mutableStateOf("") }
+                    var content by remember { mutableStateOf("") }
+                    var secondary by remember { mutableStateOf("") }
+                    var optA by remember { mutableStateOf("") }
+                    var optB by remember { mutableStateOf("") }
+                    var optC by remember { mutableStateOf("") }
+                    var optD by remember { mutableStateOf("") }
+                    var correctIdx by remember { mutableIntStateOf(0) }
+                    var targetStr by remember { mutableStateOf("33") }
+
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
+                        item(key = "daily_add_form") {
+                            Card(shape = RoundedCornerShape(22.dp)) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("إضافة بند جديد للبرنامج اليومي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(types.size, key = { "ptype_$it" }) { i ->
+                                            FilterChip(
+                                                selected = selectedTypeIdx == i,
+                                                onClick = { selectedTypeIdx = i },
+                                                label = { Text(types[i].second) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = title,
+                                        onValueChange = { title = it },
+                                        label = { Text(if (selectedType.first == "allah_name") "اسم الله (مثال: الرَّحِيمُ)" else "العنوان") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = content,
+                                        onValueChange = { content = it },
+                                        label = { Text(if (isQuestion) "نص السؤال" else "المحتوى الرئيسي / الحديث / الذكر") },
+                                        minLines = 2,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = secondary,
+                                        onValueChange = { secondary = it },
+                                        label = { Text(if (isQuestion) "شرح الإجابة" else "المصدر / الدعاء / الفضل") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (isQuestion) {
+                                        OutlinedTextField(value = optA, onValueChange = { optA = it }, label = { Text("الخيار ١") }, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optB, onValueChange = { optB = it }, label = { Text("الخيار ٢") }, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optC, onValueChange = { optC = it }, label = { Text("الخيار ٣") }, modifier = Modifier.fillMaxWidth())
+                                        OutlinedTextField(value = optD, onValueChange = { optD = it }, label = { Text("الخيار ٤") }, modifier = Modifier.fillMaxWidth())
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            (0..3).forEach { i ->
+                                                FilterChip(
+                                                    selected = correctIdx == i,
+                                                    onClick = { correctIdx = i },
+                                                    label = { Text("صحيح: ${i + 1}") },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isDhikr3x) {
+                                        OutlinedTextField(
+                                            value = targetStr,
+                                            onValueChange = { targetStr = it.filter { c -> c.isDigit() } },
+                                            label = { Text("العدد المطلوب") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val opts = if (isQuestion) listOf(optA, optB, optC, optD).filter { it.isNotBlank() }.joinToString("|") else ""
+                                            vm.adminAddDailyPost(
+                                                typeKey = selectedType.first,
+                                                title = title,
+                                                content = content,
+                                                secondaryText = secondary,
+                                                optionsPipe = opts,
+                                                correctIndex = correctIdx,
+                                                targetCount = targetStr.toIntOrNull() ?: 33,
+                                                role = selectedRole
+                                            )
+                                            title = ""; content = ""; secondary = ""; optA = ""; optB = ""; optC = ""; optD = ""
+                                        },
+                                        enabled = title.isNotBlank() && content.isNotBlank() && (!isQuestion || (optA.isNotBlank() && optB.isNotBlank())),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    ) { Text("نشر في التطبيق فوراً") }
+                                }
+                            }
+                        }
+                        items(dailyPosts, key = { "dpost_${it.id}" }) { post ->
+                            val typeLabel = types.firstOrNull { it.first == post.typeKey }?.second ?: post.typeKey
+                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        PillTag(typeLabel)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(post.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(post.content, style = MaterialTheme.typography.bodySmall, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(onClick = { vm.adminDeleteDailyPost(post.id, selectedRole) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف البند", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Fajr Wake-Up Control Tab
+                3 -> {
+                    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item(key = "fajr_broadcast_card") {
+                            Card(shape = RoundedCornerShape(22.dp)) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("إدارة نداء الفجر وإيقاظ الصحبة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "صاحي الآن: ${fajrWakeups.count { it.isAwakeNow }} • صلّوا الفجر: ${fajrWakeups.count { it.prayedFajr }} • يريدون تصحية: ${fajrWakeups.count { it.wantsWakeup }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = { vm.adminSendWakeupBroadcast(selectedRole) },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Campaign, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("إرسال نداء إيقاظ الفجر للجميع الآن")
+                                    }
+                                }
+                            }
+                        }
+                        items(fajrWakeups, key = { "admin_fw_${it.id}" }) { entry ->
+                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        val stateStr = buildString {
+                                            if (entry.prayedFajr) append("صلّى الفجر ✓ ")
+                                            else if (entry.isAwakeNow) append("صاحي الآن ")
+                                            if (entry.wantsWakeup) append("• صحّيه قبل ${entry.minutesBefore} د")
+                                        }.ifBlank { "مسجّل" }
+                                        Text(stateStr, style = MaterialTheme.typography.bodySmall, color = MosqueEmerald)
+                                    }
+                                    IconButton(onClick = { vm.sendFajrWakeupNudge(entry) }) {
+                                        Icon(Icons.Rounded.NotificationsActive, contentDescription = "تصحيه", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(onClick = { vm.deleteFajrEntry(entry) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Live Editable App Copy (كل كلمة وكل حرف!)
+                4 -> {
+                    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item(key = "cfg_header") {
                             SectionHeader(
                                 title = "تعديل نصوص وروابط التطبيق مباشرة",
                                 subtitle = "اضغط على أي بند لتعديل نصه أو رابطه فوراً"
                             )
                         }
-                        items(appConfigs, key = { it.key }) { entry ->
+                        items(appConfigs, key = { "cfg_${it.key}" }) { entry ->
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -231,7 +410,7 @@ fun AdminScreen(
                 }
 
                 // Full Accounts Control
-                3 -> {
+                5 -> {
                     var currentXpEdit by remember(prefs.totalXp) { mutableStateOf(prefs.totalXp.toString()) }
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item {
@@ -289,7 +468,7 @@ fun AdminScreen(
                 }
 
                 // Adhkar Content CRUD
-                4 -> {
+                6 -> {
                     var text by remember { mutableStateOf("") }
                     var ref by remember { mutableStateOf("") }
                     var countStr by remember { mutableStateOf("3") }
@@ -340,7 +519,7 @@ fun AdminScreen(
                 }
 
                 // Quizzes CRUD
-                5 -> {
+                7 -> {
                     var title by remember { mutableStateOf("") }
                     var qText by remember { mutableStateOf("") }
                     var optA by remember { mutableStateOf("") }
@@ -397,7 +576,7 @@ fun AdminScreen(
                 }
 
                 // Announcements
-                6 -> {
+                8 -> {
                     var title by remember { mutableStateOf("") }
                     var body by remember { mutableStateOf("") }
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

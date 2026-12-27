@@ -46,7 +46,12 @@ data class UserPrefsState(
     val khatmahPagesRead: Int = 24,
     val tasbihLifetimeCount: Int = 462,
     val tasbihSoundEnabled: Boolean = false,
-    val tasbihHapticsEnabled: Boolean = true
+    val tasbihHapticsEnabled: Boolean = true,
+    val notifPromptDismissed: Boolean = false,
+    val baqarahLastTwoReadDate: String = "",
+    val fridaySalawatCount: Int = 0,
+    val fajrCheckinDate: String = "",
+    val fajrCheckinStatus: String = ""
 )
 
 class UserPreferences(private val context: Context) {
@@ -83,6 +88,11 @@ class UserPreferences(private val context: Context) {
         val TASBIH_TOTAL = intPreferencesKey("tasbih_total")
         val TASBIH_SOUND = booleanPreferencesKey("tasbih_sound")
         val TASBIH_HAPTICS = booleanPreferencesKey("tasbih_haptics")
+        val NOTIF_PROMPT_DISMISSED = booleanPreferencesKey("notif_prompt_dismissed")
+        val BAQARAH_READ_DATE = stringPreferencesKey("baqarah_read_date")
+        val FRIDAY_SALAWAT_COUNT = intPreferencesKey("friday_salawat_count")
+        val FAJR_CHECKIN_DATE = stringPreferencesKey("fajr_checkin_date")
+        val FAJR_CHECKIN_STATUS = stringPreferencesKey("fajr_checkin_status")
     }
 
     val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
@@ -119,7 +129,12 @@ class UserPreferences(private val context: Context) {
             khatmahPagesRead = p[Keys.KHATMAH_PAGES] ?: 24,
             tasbihLifetimeCount = p[Keys.TASBIH_TOTAL] ?: 462,
             tasbihSoundEnabled = p[Keys.TASBIH_SOUND] ?: false,
-            tasbihHapticsEnabled = p[Keys.TASBIH_HAPTICS] ?: true
+            tasbihHapticsEnabled = p[Keys.TASBIH_HAPTICS] ?: true,
+            notifPromptDismissed = p[Keys.NOTIF_PROMPT_DISMISSED] ?: false,
+            baqarahLastTwoReadDate = p[Keys.BAQARAH_READ_DATE] ?: "",
+            fridaySalawatCount = p[Keys.FRIDAY_SALAWAT_COUNT] ?: 0,
+            fajrCheckinDate = p[Keys.FAJR_CHECKIN_DATE] ?: "",
+            fajrCheckinStatus = p[Keys.FAJR_CHECKIN_STATUS] ?: ""
         )
     }
 
@@ -252,4 +267,30 @@ class UserPreferences(private val context: Context) {
             it[Keys.TASBIH_HAPTICS] = haptics
         }
     }
+
+    suspend fun setNotifPromptDismissed(dismissed: Boolean) {
+        context.dataStore.edit { it[Keys.NOTIF_PROMPT_DISMISSED] = dismissed }
+    }
+
+    suspend fun setBaqarahLastTwoReadDate(dateKey: String) {
+        context.dataStore.edit { it[Keys.BAQARAH_READ_DATE] = dateKey }
+    }
+
+    suspend fun incrementFridaySalawat() {
+        context.dataStore.edit {
+            it[Keys.FRIDAY_SALAWAT_COUNT] = (it[Keys.FRIDAY_SALAWAT_COUNT] ?: 0) + 1
+        }
+    }
+
+    suspend fun resetFridaySalawat() {
+        context.dataStore.edit { it[Keys.FRIDAY_SALAWAT_COUNT] = 0 }
+    }
+
+    suspend fun setFajrCheckin(dateKey: String, status: String) {
+        context.dataStore.edit {
+            it[Keys.FAJR_CHECKIN_DATE] = dateKey
+            it[Keys.FAJR_CHECKIN_STATUS] = status
+        }
+    }
 }
+

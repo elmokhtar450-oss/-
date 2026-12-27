@@ -57,6 +57,8 @@ class SohbaRepository(
     val challengeDays: Flow<List<ChallengeDayEntity>> = dao.observeChallengeDays()
     val dailyTasks: Flow<List<DailyTaskEntity>> = dao.observeDailyTasks()
     val appConfigs: Flow<List<AppConfigEntity>> = dao.observeAppConfig()
+    val dailyPosts: Flow<List<DailyProgramPostEntity>> = dao.observeDailyPosts()
+    val fajrWakeups: Flow<List<FajrWakeupEntity>> = dao.observeFajrWakeups()
 
     suspend fun incrementDhikr(item: AdhkarItemEntity): Boolean {
         val next = (item.currentCount + 1).coerceAtMost(item.targetCount)
@@ -355,8 +357,108 @@ class SohbaRepository(
         )
     }
 
+    // Daily 15-Item Program Actions
+    suspend fun addDailyPost(
+        typeKey: String,
+        title: String,
+        content: String,
+        secondaryText: String,
+        optionsPipe: String,
+        correctIndex: Int,
+        targetCount: Int,
+        adminName: String
+    ) {
+        dao.insertDailyPost(
+            DailyProgramPostEntity(
+                typeKey = typeKey,
+                title = title.trim(),
+                content = content.trim(),
+                secondaryText = secondaryText.trim(),
+                optionsPipe = optionsPipe.trim(),
+                correctIndex = correctIndex.coerceIn(0, 3),
+                targetCount = targetCount.coerceIn(1, 1000),
+                createdBy = adminName
+            )
+        )
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = adminName,
+                action = "إضافة بند برنامج يومي",
+                details = "$typeKey: ${title.take(36)}"
+            )
+        )
+    }
+
+    suspend fun answerDailyPost(post: DailyProgramPostEntity, selectedIndex: Int): Boolean {
+        val isCorrect = selectedIndex == post.correctIndex
+        val alreadyAnswered = post.answeredIndex != -1
+        dao.updateDailyPost(post.copy(answeredIndex = selectedIndex, isCompleted = true))
+        if (!alreadyAnswered && isCorrect) prefs.addXp(15)
+        return isCorrect
+    }
+
+    suspend fun toggleDailyPostCompleted(post: DailyProgramPostEntity) {
+        val next = !post.isCompleted
+        dao.updateDailyPost(post.copy(isCompleted = next))
+        prefs.addXp(if (next) 10 else -10)
+    }
+
+    suspend fun tapDhikr3x(post: DailyProgramPostEntity): Boolean {
+        val next = (post.tapCount + 1).coerceAtMost(post.targetCount)
+        val completedNow = next >= post.targetCount && !post.isCompleted
+        dao.updateDailyPost(post.copy(tapCount = next, isCompleted = next >= post.targetCount))
+        if (completedNow) prefs.addXp(10)
+        return completedNow
+    }
+
+    suspend fun resetDhikr3x(post: DailyProgramPostEntity) {
+        dao.updateDailyPost(post.copy(tapCount = 0, isCompleted = false))
+    }
+
+    suspend fun deleteDailyPost(id: Int, adminName: String) {
+        dao.deleteDailyPostById(id)
+        dao.insertAuditLog(AuditLogEntity(roleLabel = adminName, action = "حذف بند برنامج يومي", details = "معرف #$id"))
+    }
+
+    // Fajr Wake-up & Check-in Actions
+    suspend fun addFajrWakeupEntry(
+        personName: String,
+        minutesBefore: Int,
+        isAwakeNow: Boolean,
+        prayedFajr: Boolean,
+        wantsWakeup: Boolean
+    ) {
+        dao.insertFajrWakeup(
+            FajrWakeupEntity(
+                personName = personName.trim(),
+                minutesBefore = minutesBefore.coerceIn(5, 120),
+                isAwakeNow = isAwakeNow,
+                prayedFajr = prayedFajr,
+                wantsWakeup = wantsWakeup
+            )
+        )
+        if (isAwakeNow || prayedFajr) prefs.addXp(10)
+    }
+
+    suspend fun toggleFajrAwake(entry: FajrWakeupEntity) {
+        val next = !entry.isAwakeNow
+        dao.updateFajrWakeup(entry.copy(isAwakeNow = next))
+        if (next) prefs.addXp(5)
+    }
+
+    suspend fun toggleFajrPrayed(entry: FajrWakeupEntity) {
+        val next = !entry.prayedFajr
+        dao.updateFajrWakeup(entry.copy(prayedFajr = next, isAwakeNow = if (next) true else entry.isAwakeNow))
+        if (next) prefs.addXp(15)
+    }
+
+    suspend fun deleteFajrWakeup(id: Int) {
+        dao.deleteFajrWakeupById(id)
+    }
+
     suspend fun clearAuditLogs() = dao.clearAuditLogs()
 
     suspend fun setThemeMode(mode: ThemeMode) = prefs.setThemeMode(mode)
     suspend fun ensureSeeded() = SohbaDatabase.seedIfEmpty(dao)
 }
+

@@ -27,9 +27,11 @@ import kotlinx.coroutines.launch
         AuditLogEntity::class,
         ChallengeDayEntity::class,
         DailyTaskEntity::class,
-        AppConfigEntity::class
+        AppConfigEntity::class,
+        DailyProgramPostEntity::class,
+        FajrWakeupEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SohbaDatabase : RoomDatabase() {
@@ -52,7 +54,13 @@ abstract class SohbaDatabase : RoomDatabase() {
             AppConfigEntity("tasks_title", "عنوان قسم المهام اليومية", "مهام الصحبة اليومية", "الرئيسية"),
             AppConfigEntity("daily_ayah_text", "نص آية / حكمة اليوم", "﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾", "الرئيسية"),
             AppConfigEntity("daily_ayah_source", "مصدر آية / حكمة اليوم", "سورة الرعد • الآية ٢٨", "الرئيسية"),
-            AppConfigEntity("default_nudge_text", "رسالة النكزة الافتراضية", "يلا قوم نصلي يا بطل، الصلاة خير! 🤍", "الصحبة")
+            AppConfigEntity("default_nudge_text", "رسالة النكزة الافتراضية", "يلا قوم نصلي يا بطل، الصلاة خير! 🤍", "الصحبة"),
+            AppConfigEntity(
+                "fajr_wakeup_msg",
+                "رسالة إيقاظ الفجر الجاهزة",
+                "صباح الخير والنور يا صحبة الخير 🤍 مين صاحي عشان صلاة الفجر؟ يلا نتوضأ ونلحق صلاة الجماعة قبل طلوع الشمس!",
+                "الفجر"
+            )
         )
 
         val defaultTasks = listOf(
@@ -80,6 +88,120 @@ abstract class SohbaDatabase : RoomDatabase() {
                 category = "الصحبة",
                 xpReward = 15
             )
+        )
+
+        val defaultDailyPosts = listOf(
+            // Hadiths
+            DailyProgramPostEntity(
+                typeKey = "hadith",
+                title = "حديث اليوم • أحب الأعمال",
+                content = "قَالَ رَسُولُ اللَّهِ ﷺ: «أَحَبُّ الْأَعْمَالِ إِلَى اللَّهِ أَدْوَمُهَا وَإِنْ قَلَّ».",
+                secondaryText = "متفق عليه • الاستمرار على الورد الصغير خير من الانقطاع بعد الجهد الكبير."
+            ),
+            DailyProgramPostEntity(
+                typeKey = "hadith",
+                title = "حديث الفجر",
+                content = "قَالَ رَسُولُ اللَّهِ ﷺ: «مَنْ صَلَّى الصُّبْحَ فَهُوَ فِي ذِمَّةِ اللَّهِ».",
+                secondaryText = "رواه مسلم • حفظ الله ورعايته لمن حافظ على صلاة الفجر."
+            ),
+            DailyProgramPostEntity(
+                typeKey = "hadith",
+                title = "فضل الصحبة الصالحة",
+                content = "قَالَ رَسُولُ اللَّهِ ﷺ: «الْمَرْءُ عَلَى دِينِ خَلِيلِهِ، فَلْيَنْظُرْ أَحَدُكُمْ مَنْ يُخَالِلُ».",
+                secondaryText = "أبو داود والترمذي • الصاحب الصالح يعينك على الخير ويذكّرك بالله."
+            ),
+            // Names of Allah
+            DailyProgramPostEntity(
+                typeKey = "allah_name",
+                title = "اللَّطِيفُ",
+                content = "الذي يلطف بعباده ويوصل إليهم الخير من حيث لا يحتسبون، والعالم بدقائق الأمور وخفايا القلوب.",
+                secondaryText = "دعاء: اللَّهُمَّ الْطُفْ بِنَا فِيمَا جَرَتْ بِهِ الْمَقَادِيرُ، وَاصْرِفْ عَنَّا كُلَّ سُوءٍ."
+            ),
+            DailyProgramPostEntity(
+                typeKey = "allah_name",
+                title = "الوَدُودُ",
+                content = "المحبّ لعباده الصالحين والمحبوب في قلوب أوليائه، يملأ قلوبهم مودةً ورحمةً ورضا.",
+                secondaryText = "دعاء: اللَّهُمَّ إِنِّي أَسْأَلُكَ حُبَّكَ وَحُبَّ مَنْ يُحِبُّكَ وَحُبَّ عَمَلٍ يُقَرِّبُنِي إِلَى حُبِّكَ."
+            ),
+            DailyProgramPostEntity(
+                typeKey = "allah_name",
+                title = "الرَّزَّاقُ",
+                content = "الذي يخلق الأرزاق ويعطيها جميع خلقه بلا انقطاع، رزق الأبدان ورزق القلوب بالهداية والإيمان.",
+                secondaryText = "دعاء: اللَّهُمَّ ارْزُقْنِي رِزْقًا حَلَالًا طَيِّبًا وَقَنَاعَةً تُغْنِينِي عَنْ مَنْ سِوَاكَ."
+            ),
+            DailyProgramPostEntity(
+                typeKey = "allah_name",
+                title = "الشَّكُورُ",
+                content = "الذي يضاعف أجر العمل القليل ويشكر عباده على طاعاتهم بالثواب العظيم والبركة.",
+                secondaryText = "دعاء: اللَّهُمَّ أَعِنِّي عَلَى ذِكْرِكَ وَشُكْرِكَ وَحُسْنِ عِبَادَتِكَ."
+            ),
+            DailyProgramPostEntity(
+                typeKey = "allah_name",
+                title = "الحَفِيظُ",
+                content = "الذي يحفظ عباده من الشرور ويحفظ أعمالهم ولا يضيع منها مثقال ذرة.",
+                secondaryText = "دعاء: اللَّهُمَّ احْفَظْنِي بِحِفْظِكَ مِنْ بَيْنِ يَدَيَّ وَمِنْ خَلْفِي وَمِنْ فَوْقِي."
+            ),
+            // Daily Religious Questions (2)
+            DailyProgramPostEntity(
+                typeKey = "quiz_religion",
+                title = "السؤال الديني الأول",
+                content = "ما هي السورة التي تُعرف بـ «قلب القرآن» أو أيهما تعدل ثلث القرآن في الأجر؟",
+                secondaryText = "سورة الإخلاص (قُلْ هُوَ اللَّهُ أَحَدٌ) تعدل ثلث القرآن كما صح في الحديث الشريف.",
+                optionsPipe = "سورة الإخلاص|سورة الفلق|سورة الكوثر|سورة الناس",
+                correctIndex = 0
+            ),
+            DailyProgramPostEntity(
+                typeKey = "quiz_religion",
+                title = "السؤال الديني الثاني",
+                content = "كم عدد ركعات صلاة الفجر الفريضة مع ركعتي السنة القبلية؟",
+                secondaryText = "سنة الفجر ركعتان قبل الفريضة، وفريضة الفجر ركعتان، فالمجموع ٤ ركعات.",
+                optionsPipe = "ركعتان فقط|٣ ركعات|٤ ركعات|٦ ركعات",
+                correctIndex = 2
+            ),
+            // Daily General Knowledge Question (1)
+            DailyProgramPostEntity(
+                typeKey = "quiz_general",
+                title = "سؤال معلومات عامة اليوم",
+                content = "ما هو أعمق خندق ومحيط معروف على وجه الأرض؟",
+                secondaryText = "خندق ماريانا في المحيط الهادئ هو أعمق نقطة معروفة على سطح الأرض (حوالي ١١ كم).",
+                optionsPipe = "المحيط الأطلسي|المحيط الهادئ (خندق ماريانا)|المحيط الهندي|البحر الأحمر",
+                correctIndex = 1
+            ),
+            // Daily Wird
+            DailyProgramPostEntity(
+                typeKey = "wird",
+                title = "الورد اليومي من القرآن الكريم",
+                content = "اقرأ اليوم صفحتين (أو ربع حزب) بتدبر وهدوء، فالمداومة على القليل تصنع أثراً عظيماً في القلب.",
+                secondaryText = "قال تعالى: ﴿إِنَّ الَّذِينَ يَتْلُونَ كِتَابَ اللَّهِ وَأَقَامُوا الصَّلَاةَ...﴾"
+            ),
+            // 3x Daily Short Adhkar Slots
+            DailyProgramPostEntity(
+                typeKey = "dhikr_3x",
+                title = "الذكر الأول (الصباح)",
+                content = "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
+                secondaryText = "كلمتان خفيفتان على اللسان ثقيلتان في الميزان حبيبتان إلى الرحمن",
+                targetCount = 33
+            ),
+            DailyProgramPostEntity(
+                typeKey = "dhikr_3x",
+                title = "الذكر الثاني (الظهر)",
+                content = "الْحَمْدُ لِلَّهِ حَمْدًا كَثِيرًا طَيِّبًا مُبَارَكًا فِيهِ",
+                secondaryText = "الذكر في منتصف اليوم يجدد الهمة والبركة في الوقت والعمل",
+                targetCount = 33
+            ),
+            DailyProgramPostEntity(
+                typeKey = "dhikr_3x",
+                title = "الذكر الثالث (المساء)",
+                content = "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ",
+                secondaryText = "من صلى عليَّ صلاة صلى الله عليه بها عشراً",
+                targetCount = 33
+            )
+        )
+
+        val defaultFajrWakeups = listOf(
+            FajrWakeupEntity(personName = "أحمد محمود", minutesBefore = 25, isAwakeNow = true, prayedFajr = false, wantsWakeup = false),
+            FajrWakeupEntity(personName = "عمر خالد", minutesBefore = 30, isAwakeNow = false, prayedFajr = false, wantsWakeup = true),
+            FajrWakeupEntity(personName = "يوسف علي", minutesBefore = 20, isAwakeNow = false, prayedFajr = false, wantsWakeup = true)
         )
 
         @Volatile
@@ -112,6 +234,8 @@ abstract class SohbaDatabase : RoomDatabase() {
             } else {
                 if (dao.countDailyTasks() == 0) dao.insertDailyTasks(defaultTasks)
                 if (dao.countAppConfig() == 0) dao.insertAppConfigs(defaultAppConfigs)
+                if (dao.countDailyPosts() == 0) dao.insertDailyPosts(defaultDailyPosts)
+                if (dao.countFajrWakeups() == 0) dao.insertFajrWakeups(defaultFajrWakeups)
             }
         }
 
@@ -162,7 +286,7 @@ abstract class SohbaDatabase : RoomDatabase() {
                 AuditLogEntity(
                     roleLabel = "المشرف العام",
                     action = "تهيئة المحتوى الأولي",
-                    details = "إضافة الأذكار، المهام اليومية، المسابقات، وإعدادات النصوص"
+                    details = "إضافة الأذكار، البرنامج اليومي (١٥ بند)، المهام اليومية، المسابقات، وإعدادات النصوص"
                 )
             )
             dao.insertChallengeDays(
@@ -178,6 +302,9 @@ abstract class SohbaDatabase : RoomDatabase() {
             )
             dao.insertDailyTasks(defaultTasks)
             dao.insertAppConfigs(defaultAppConfigs)
+            dao.insertDailyPosts(defaultDailyPosts)
+            dao.insertFajrWakeups(defaultFajrWakeups)
         }
     }
 }
+

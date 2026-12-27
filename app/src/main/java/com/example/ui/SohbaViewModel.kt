@@ -24,7 +24,7 @@ import java.util.Calendar
 enum class MainTab(val route: String, val labelAr: String) {
     PRAYERS("prayers", "الصلاة"),
     QURAN("quran", "القرآن"),
-    ADHKAR("adhkar", "الأذكار"),
+    ADHKAR("adhkar", "اليوميات"),
     SOHBA("sohba", "الصحبة"),
     PROFILE("profile", "حسابي")
 }
@@ -102,6 +102,12 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     val appConfigs: StateFlow<List<AppConfigEntity>> = repo.appConfigs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val dailyPosts: StateFlow<List<DailyProgramPostEntity>> = repo.dailyPosts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fajrWakeups: StateFlow<List<FajrWakeupEntity>> = repo.fajrWakeups
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val configMap: StateFlow<Map<String, String>> = appConfigs
         .map { list -> list.associate { it.key to it.value } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -121,6 +127,9 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _requestedAdhkarMode = MutableStateFlow<Int?>(null)
     val requestedAdhkarMode: StateFlow<Int?> = _requestedAdhkarMode.asStateFlow()
+
+    private val _requestedDailyTab = MutableStateFlow<Int?>(null)
+    val requestedDailyTab: StateFlow<Int?> = _requestedDailyTab.asStateFlow()
 
     private val _requestedSohbaSection = MutableStateFlow<Int?>(null)
     val requestedSohbaSection: StateFlow<Int?> = _requestedSohbaSection.asStateFlow()
@@ -224,6 +233,14 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun consumeRequestedAdhkarMode() { _requestedAdhkarMode.value = null }
+
+    fun openDailyProgramTab(dailyTabIndex: Int) {
+        _requestedDailyTab.value = dailyTabIndex
+        _requestedAdhkarMode.value = 0
+        selectTab(MainTab.ADHKAR)
+    }
+
+    fun consumeRequestedDailyTab() { _requestedDailyTab.value = null }
 
     fun openSohbaSection(section: Int) {
         _requestedSohbaSection.value = section
@@ -460,6 +477,304 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = "تم تفعيل إشعار التذكير لصلاة ${next.labelAr}"
     }
 
+    fun todayKey(): String = repo.todayKey()
+
+    fun dismissNotifPrompt() {
+        viewModelScope.launch { repo.prefs.setNotifPromptDismissed(true) }
+    }
+
+    fun scheduleSpecificReminder(
+        requestCode: Int,
+        delayMinutes: Long,
+        title: String,
+        body: String,
+        toastMessage: String
+    ) {
+        val triggerMs = System.currentTimeMillis() + (delayMinutes.coerceAtLeast(1L) * 60_000L)
+        ReminderNotifier.schedulePrayerReminder(app, requestCode, triggerMs, title, body)
+        ReminderNotifier.showNotification(app, ReminderNotifier.CHANNEL_PRAYER, requestCode + 50, title, body)
+        _toastMessage.value = toastMessage
+    }
+
+    fun scheduleAllPrePrayerReminders() {
+        val sched = schedule.value
+        val preMin = prefs.value.preAdhanMinutes
+        val nowCal = Calendar.getInstance()
+        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        var scheduledCount = 0
+        PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, p ->
+            val targetMin = sched.timesMinutes[p] ?: return@forEachIndexed
+            val deltaMin = (targetMin - preMin) - nowMin
+            val delayMin = if (deltaMin > 0) deltaMin.toLong() else (deltaMin + 1440).toLong()
+            val triggerMs = System.currentTimeMillis() + delayMin * 60_000L
+            ReminderNotifier.schedulePrayerReminder(
+                app,
+                1100 + idx,
+                triggerMs,
+                "تذكير قبل صلاة ${p.labelAr}",
+                "متبقي $preMin دقائق على أذان ${p.labelAr} — توضأ واستعد للصلاة 🤍"
+            )
+            scheduledCount++
+        }
+        ReminderNotifier.showNotification(
+            app,
+            ReminderNotifier.CHANNEL_PRAYER,
+            1199,
+            "تم تفعيل تذكير الصلوات الخمس",
+            "سنذكّرك قبل كل صلاة بـ $preMin دقائق بإذن الله ($scheduledCount صلوات مجدولة)"
+        )
+        _toastMessage.value = "تم تفعيل التذكير قبل كل صلاة بـ $preMin دقائق"
+    }
+
+    fun scheduleMonThuFastingReminder() {
+        val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        // Monday = 2, Thursday = 5
+        val daysToMon = (Calendar.MONDAY - dow + 7) % 7
+        val daysToThu = (Calendar.THURSDAY - dow + 7) % 7
+        val nextOffset = listOf(daysToMon, daysToThu).filter { it > 0 }.minOrNull() ?: 3
+        val targetCal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, nextOffset)
+            set(Calendar.HOUR_OF_DAY, 20)
+            set(Calendar.MINUTE, 30)
+            set(Calendar.SECOND, 0)
+        }
+        val dayName = if (targetCal.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) "الإثنين" else "الخميس"
+        ReminderNotifier.schedulePrayerReminder(
+            app,
+            1301,
+            targetCal.timeInMillis,
+            "تذكير صيام يوم $dayName 🌙",
+            "غداً يوم $dayName سنة مباركة! لا تنسَ نية الصيام ووجبة السحور 🤍"
+        )
+        ReminderNotifier.showNotification(
+            app,
+            ReminderNotifier.CHANNEL_SOHBA,
+            1302,
+            "تم تفعيل تذكير صيام الإثنين والخميس",
+            "التذكير القادم ليلة $dayName الساعة ٨:٣٠ مساءً إن شاء الله"
+        )
+        _toastMessage.value = "تم جدولة تذكير صيام الإثنين والخميس"
+    }
+
+    fun scheduleFridaySalawatReminder() {
+        val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val daysToFri = ((Calendar.FRIDAY - dow + 7) % 7).let { if (it == 0) 7 else it }
+        val targetCal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, daysToFri)
+            set(Calendar.HOUR_OF_DAY, 9)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+        }
+        ReminderNotifier.schedulePrayerReminder(
+            app,
+            1305,
+            targetCal.timeInMillis,
+            "جمعة مباركة 🌿 أكثروا من الصلاة على النبي ﷺ",
+            "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • لا تنسَ سورة الكهف والدعاء في ساعة الإجابة"
+        )
+        ReminderNotifier.showNotification(
+            app,
+            ReminderNotifier.CHANNEL_SOHBA,
+            1306,
+            "تم تفعيل تذكير يوم الجمعة",
+            "سنذكّرك بالإكثار من الصلاة على النبي ﷺ وسورة الكهف كل جمعة"
+        )
+        _toastMessage.value = "تم جدولة تذكير الصلاة على النبي يوم الجمعة"
+    }
+
+    fun scheduleFajrWakeupAlarm(minutesBefore: Int) {
+        val sched = schedule.value
+        val fajrMin = sched.timesMinutes[PrayerType.FAJR] ?: (4 * 60 + 45)
+        val nowCal = Calendar.getInstance()
+        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        var deltaMin = (fajrMin - minutesBefore) - nowMin
+        if (deltaMin <= 0) deltaMin += 1440
+        val triggerMs = System.currentTimeMillis() + deltaMin * 60_000L
+        ReminderNotifier.schedulePrayerReminder(
+            app,
+            1401,
+            triggerMs,
+            "⏰ نداء الفجر! يلا نصحي للصلاة",
+            "متبقي $minutesBefore دقيقة على أذان الفجر — قم وتوضأ واكتب للصحبة: أنا صاحي 🤍"
+        )
+        ReminderNotifier.showNotification(
+            app,
+            ReminderNotifier.CHANNEL_PRAYER,
+            1402,
+            "تم ضبط منبه صحية الفجر",
+            "سننبهك قبل أذان الفجر بـ $minutesBefore دقيقة إن شاء الله"
+        )
+        _toastMessage.value = "تم ضبط منبه الفجر قبل الأذان بـ $minutesBefore دقيقة"
+    }
+
+    fun scheduleThreeTimesDhikrReminders() {
+        val slots = listOf(
+            Triple(1501, 8 to 30, "ذكر الصباح • سُبْحَانَ اللَّهِ وَبِحَمْدِهِ"),
+            Triple(1502, 13 to 30, "ذكر الظهر • الْحَمْدُ لِلَّهِ حَمْدًا كَثِيرًا"),
+            Triple(1503, 19 to 0, "ذكر المساء • اللَّهُمَّ صَلِّ عَلَى نَبِيِّنَا مُحَمَّدٍ")
+        )
+        slots.forEach { (id, hm, title) ->
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hm.first)
+                set(Calendar.MINUTE, hm.second)
+                set(Calendar.SECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+            }
+            ReminderNotifier.schedulePrayerReminder(
+                app, id, cal.timeInMillis, title, "دقيقة واحدة تملأ ميزانك بالحسنات — افتح التطبيق وسبّح الآن 🤍"
+            )
+        }
+        ReminderNotifier.showNotification(
+            app,
+            ReminderNotifier.CHANNEL_SOHBA,
+            1510,
+            "تم تفعيل تذكيرات الذكر ٣ مرات يومياً",
+            "صباحاً ٨:٣٠ • ظهراً ١:٣٠ • مساءً ٧:٠٠ بإذن الله"
+        )
+        _toastMessage.value = "تم تفعيل تذكير الأذكار ٣ مرات يومياً"
+    }
+
+    fun markBaqarahLastTwoRead() {
+        viewModelScope.launch {
+            val today = repo.todayKey()
+            if (prefs.value.baqarahLastTwoReadDate != today) {
+                repo.prefs.setBaqarahLastTwoReadDate(today)
+                repo.prefs.addXp(15)
+                audio.playGentleChime()
+                _toastMessage.value = "بارك الله فيك! كفتاك من كل سوء الليلة (+15 نقطة) 🤍"
+            } else {
+                _toastMessage.value = "أتممت قراءة آخر آيتين من سورة البقرة اليوم ✓"
+            }
+        }
+    }
+
+    fun playBaqarahAudio() {
+        val reciter = SeedData.reciters.firstOrNull { it.id == prefs.value.selectedReciterId } ?: SeedData.reciters.first()
+        val url = "${reciter.serverBaseUrl}002.mp3"
+        val fallback = reciter.fallbackUrlProvider?.invoke(2)
+        audio.playStream("quran_${reciter.id}_002", url, "سورة البقرة • ${reciter.nameAr}", fallback)
+    }
+
+    fun incrementFridaySalawat() {
+        viewModelScope.launch {
+            repo.prefs.incrementFridaySalawat()
+            val next = prefs.value.fridaySalawatCount + 1
+            if (next % 10 == 0) {
+                repo.prefs.addXp(10)
+                if (prefs.value.tasbihSoundEnabled) audio.playGentleChime()
+            }
+        }
+    }
+
+    fun resetFridaySalawat() {
+        viewModelScope.launch {
+            repo.prefs.resetFridaySalawat()
+            _toastMessage.value = "تم تصفير عداد الصلاة على النبي ﷺ"
+        }
+    }
+
+    fun answerDailyPost(post: DailyProgramPostEntity, selectedIndex: Int) {
+        viewModelScope.launch {
+            val correct = repo.answerDailyPost(post, selectedIndex)
+            if (correct) {
+                audio.playGentleChime()
+                _toastMessage.value = "إجابة صحيحة ما شاء الله! +15 نقطة 🤍"
+            } else {
+                _toastMessage.value = "حاول في السؤال القادم — راجع الشرح لتثبيت المعلومة"
+            }
+        }
+    }
+
+    fun toggleDailyPostCompleted(post: DailyProgramPostEntity) {
+        viewModelScope.launch {
+            repo.toggleDailyPostCompleted(post)
+            _toastMessage.value = if (!post.isCompleted) "بارك الله فيك! +10 نقاط 🤍" else "تم تحديث الحالة"
+        }
+    }
+
+    fun tapDhikr3x(post: DailyProgramPostEntity) {
+        viewModelScope.launch {
+            val doneNow = repo.tapDhikr3x(post)
+            if (doneNow) {
+                audio.playGentleChime()
+                _toastMessage.value = "تقبل الله! أتممت ${post.title} (+10 نقاط) 🤍"
+            }
+        }
+    }
+
+    fun resetDhikr3x(post: DailyProgramPostEntity) {
+        viewModelScope.launch { repo.resetDhikr3x(post) }
+    }
+
+    fun checkInFajrAwake() {
+        viewModelScope.launch {
+            val name = prefs.value.userName.ifBlank { "أخ من الصحبة" }
+            val today = repo.todayKey()
+            repo.prefs.setFajrCheckin(today, "awake")
+            val existing = fajrWakeups.value.firstOrNull { it.personName == name }
+            if (existing == null) {
+                repo.addFajrWakeupEntry(name, 20, isAwakeNow = true, prayedFajr = false, wantsWakeup = false)
+            } else {
+                repo.toggleFajrAwake(existing.copy(isAwakeNow = false))
+            }
+            _toastMessage.value = "الحمد لله إنك صاحي! سُجل حضورك في نداء الفجر 🤍"
+        }
+    }
+
+    fun checkInFajrPrayed() {
+        viewModelScope.launch {
+            val name = prefs.value.userName.ifBlank { "أخ من الصحبة" }
+            val today = repo.todayKey()
+            repo.prefs.setFajrCheckin(today, "prayed")
+            val existing = fajrWakeups.value.firstOrNull { it.personName == name }
+            if (existing == null) {
+                repo.addFajrWakeupEntry(name, 20, isAwakeNow = true, prayedFajr = true, wantsWakeup = false)
+            } else if (!existing.prayedFajr) {
+                repo.toggleFajrPrayed(existing)
+            }
+            audio.playGentleChime()
+            _toastMessage.value = "تقبل الله صلاة الفجر! أنت في ذمة الله اليوم (+15 نقطة) 🤍"
+        }
+    }
+
+    fun addFajrWakeupRequest(name: String, minutesBefore: Int) {
+        val clean = name.trim().ifBlank { prefs.value.userName.ifBlank { "عضو الصحبة" } }
+        viewModelScope.launch {
+            repo.addFajrWakeupEntry(clean, minutesBefore, isAwakeNow = false, prayedFajr = false, wantsWakeup = true)
+            scheduleFajrWakeupAlarm(minutesBefore)
+            _toastMessage.value = "تم تسجيل $clean في قائمة إيقاظ الفجر قبل الأذان بـ $minutesBefore دقيقة"
+        }
+    }
+
+    fun toggleFajrEntryAwake(entry: FajrWakeupEntity) {
+        viewModelScope.launch { repo.toggleFajrAwake(entry) }
+    }
+
+    fun toggleFajrEntryPrayed(entry: FajrWakeupEntity) {
+        viewModelScope.launch { repo.toggleFajrPrayed(entry) }
+    }
+
+    fun sendFajrWakeupNudge(entry: FajrWakeupEntity) {
+        val msg = cfg("fajr_wakeup_msg", "يلا قوم يا ${entry.personName} عشان صلاة الفجر! الصلاة خير من النوم 🤍")
+        ReminderNotifier.showNotification(
+            app,
+            ReminderNotifier.CHANNEL_PRAYER,
+            2500 + entry.id,
+            "⏰ نداء إيقاظ الفجر لـ ${entry.personName}",
+            msg
+        )
+        viewModelScope.launch {
+            repo.sendNudge(prefs.value.userName, entry.personName, msg)
+        }
+        _toastMessage.value = "تم إرسال تنبيه إيقاظ الفجر إلى ${entry.personName} 🤍"
+    }
+
+    fun deleteFajrEntry(entry: FajrWakeupEntity) {
+        viewModelScope.launch { repo.deleteFajrWakeup(entry.id) }
+    }
+
     @Suppress("MissingPermission")
     fun detectLastKnownLocation(context: Context) {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -603,6 +918,45 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = "تم تعديل نقاط الحساب الحالي إلى $newXp"
     }
 
+    fun adminAddDailyPost(
+        typeKey: String,
+        title: String,
+        content: String,
+        secondaryText: String,
+        optionsPipe: String,
+        correctIndex: Int,
+        targetCount: Int,
+        role: AdminRole
+    ) {
+        viewModelScope.launch {
+            repo.addDailyPost(
+                typeKey = typeKey,
+                title = title,
+                content = content,
+                secondaryText = secondaryText,
+                optionsPipe = optionsPipe,
+                correctIndex = correctIndex,
+                targetCount = targetCount,
+                adminName = "${adminLabel(role)} (${role.labelAr})"
+            )
+            _toastMessage.value = "تم نشر المحتوى في البرنامج اليومي فوراً"
+        }
+    }
+
+    fun adminDeleteDailyPost(id: Int, role: AdminRole) = viewModelScope.launch {
+        repo.deleteDailyPost(id, "${adminLabel(role)} (${role.labelAr})")
+        _toastMessage.value = "تم حذف البند من البرنامج اليومي"
+    }
+
+    fun adminSendWakeupBroadcast(role: AdminRole) {
+        val msg = cfg("fajr_wakeup_msg", "مين صاحي عشان صلاة الفجر؟ يلا نتوضأ ونلحق الصلاة 🤍")
+        viewModelScope.launch {
+            repo.addAnnouncement("نداء الفجر من ${adminLabel(role)}", msg, "قائمة إيقاظ الفجر", "${adminLabel(role)} (${role.labelAr})")
+            ReminderNotifier.showNotification(app, ReminderNotifier.CHANNEL_PRAYER, 3500, "⏰ نداء الفجر • مين صاحي؟", msg)
+            _toastMessage.value = "تم إرسال نداء إيقاظ الفجر للجميع"
+        }
+    }
+
     fun adminClearLogs() = viewModelScope.launch {
         repo.clearAuditLogs()
         _toastMessage.value = "تم مسح سجل العمليات"
@@ -613,3 +967,4 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         audio.release()
     }
 }
+

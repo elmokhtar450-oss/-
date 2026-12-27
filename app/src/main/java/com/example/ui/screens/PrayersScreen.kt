@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -292,7 +293,7 @@ fun PrayersScreen(
                         imageRes = R.drawable.img_adhkar_tasbih,
                         icon = Icons.Rounded.Spa,
                         accentColor = Color(0xFF8A6218),
-                        onClick = { vm.openAdhkarWithMode(0) },
+                        onClick = { vm.openAdhkarWithMode(1) },
                         modifier = Modifier.weight(1f).testTag("feature_card_adhkar")
                     )
                 }
@@ -303,7 +304,7 @@ fun PrayersScreen(
                         imageRes = R.drawable.img_daily_card_bg,
                         icon = Icons.Rounded.TouchApp,
                         accentColor = Color(0xFF1A656E),
-                        onClick = { vm.openAdhkarWithMode(1) },
+                        onClick = { vm.openAdhkarWithMode(2) },
                         modifier = Modifier.weight(1f).testTag("feature_card_tasbih")
                     )
                     AnimatedFeatureImageCard(
@@ -314,6 +315,26 @@ fun PrayersScreen(
                         accentColor = Color(0xFF5D3A08),
                         onClick = { vm.openSohbaSection(3) },
                         modifier = Modifier.weight(1f).testTag("feature_card_quizzes")
+                    )
+                }
+            }
+        }
+
+        // Illustrated 15-Item Daily Program Horizontal Tabs Strip
+        item(key = "home_daily_15_strip") {
+            SectionHeader(
+                title = "البرنامج اليومي (١٥ تبويب مصوّر)",
+                subtitle = "اضغط على أي صورة لفتح التبويب مباشرة",
+                actionLabel = "عرض الكل",
+                onAction = { vm.openDailyProgramTab(0) }
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(dailyProgramTabs, key = { "hdt_${it.index}" }) { tab ->
+                    IllustratedTabCard(
+                        item = tab,
+                        selected = false,
+                        onClick = { vm.openDailyProgramTab(tab.index) }
                     )
                 }
             }

@@ -209,4 +209,43 @@ interface SohbaDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAppConfigs(entries: List<AppConfigEntity>)
+
+    // Daily 15-Item Program Posts
+    @Query("SELECT * FROM daily_program_posts ORDER BY id DESC")
+    fun observeDailyPosts(): Flow<List<DailyProgramPostEntity>>
+
+    @Query("SELECT COUNT(*) FROM daily_program_posts")
+    suspend fun countDailyPosts(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDailyPost(post: DailyProgramPostEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDailyPosts(posts: List<DailyProgramPostEntity>)
+
+    @Update
+    suspend fun updateDailyPost(post: DailyProgramPostEntity)
+
+    @Query("DELETE FROM daily_program_posts WHERE id = :id")
+    suspend fun deleteDailyPostById(id: Int)
+
+    // Fajr Wake-Up & Check-In List
+    @Query("SELECT * FROM fajr_wakeup_entries ORDER BY isAwakeNow DESC, createdAt DESC")
+    fun observeFajrWakeups(): Flow<List<FajrWakeupEntity>>
+
+    @Query("SELECT COUNT(*) FROM fajr_wakeup_entries")
+    suspend fun countFajrWakeups(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFajrWakeup(entry: FajrWakeupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFajrWakeups(entries: List<FajrWakeupEntity>)
+
+    @Update
+    suspend fun updateFajrWakeup(entry: FajrWakeupEntity)
+
+    @Query("DELETE FROM fajr_wakeup_entries WHERE id = :id")
+    suspend fun deleteFajrWakeupById(id: Int)
 }
+

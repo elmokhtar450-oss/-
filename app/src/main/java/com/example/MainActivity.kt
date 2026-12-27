@@ -1,9 +1,15 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +58,28 @@ class MainActivity : ComponentActivity() {
             val configMap by vm.configMap.collectAsState()
             val context = LocalContext.current
 
+            val subScreen by vm.subScreen.collectAsState()
+            var notifGranted by remember {
+                mutableStateOf(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    } else true
+                )
+            }
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                notifGranted = granted
+                if (granted) {
+                    vm.scheduleAllPrePrayerReminders()
+                    vm.scheduleThreeTimesDhikrReminders()
+                    vm.showToast("تم تفعيل الإشعارات والتذكيرات بنجاح 🤍")
+                } else {
+                    vm.dismissNotifPrompt()
+                    vm.showToast("يمكنك تفعيل الإشعارات لاحقاً من إعدادات الهاتف لتصلك التذكيرات")
+                }
+            }
+
             SohbaTheme(
                 themeMode = prefs.themeMode,
                 fontScale = prefs.fontScale,
@@ -63,6 +91,9 @@ class MainActivity : ComponentActivity() {
                             CircularProgressIndicator()
                         }
                     }
+                    subScreen == SubScreen.Admin && !prefs.isLoggedIn -> {
+                        AdminScreen(vm = vm, onBack = { vm.closeSubScreen() })
+                    }
                     !prefs.isLoggedIn -> {
                         LoginScreen(
                             appTitle = configMap["app_title"] ?: "الصحبة الصالحة",
@@ -71,12 +102,28 @@ class MainActivity : ComponentActivity() {
                             initialCityId = prefs.cityId,
                             onLoginSuccess = { name, contact, cityId, avatar ->
                                 vm.completeLogin(name, contact, cityId, avatar)
+                            },
+                            onAdminVerify = { adminName, password ->
+                                vm.verifyAndOpenAdmin(adminName, password)
                             }
                         )
                     }
                     else -> {
                         SohbaRootApp(vm)
-                        if (prefs.showWelcomeAfterLogin) {
+                        // First-entry Notification Permission Gate (Android 13+)
+                        if (!notifGranted && !prefs.notifPromptDismissed && subScreen == SubScreen.None) {
+                            NotificationGateDialog(
+                                onAllow = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        notifGranted = true
+                                        vm.dismissNotifPrompt()
+                                    }
+                                },
+                                onLater = { vm.dismissNotifPrompt() }
+                            )
+                        } else if (prefs.showWelcomeAfterLogin && (notifGranted || prefs.notifPromptDismissed)) {
                             WelcomeGroupDialog(
                                 userName = prefs.userName,
                                 welcomeTitle = configMap["welcome_title"] ?: "أهلاً بك في الصحبة الصالحة 🤍",
@@ -98,6 +145,62 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun NotificationGateDialog(
+    onAllow: () -> Unit,
+    onLater: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onLater,
+        icon = {
+            Icon(
+                Icons.Rounded.NotificationsActive,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp)
+            )
+        },
+        title = {
+            Text(
+                "اسمح بالإشعارات لتجربة التذكيرات",
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "عشان يوصلك كل تذكيرات الصحبة الصالحة في وقتها، يرجى السماح بإرسال الإشعارات:",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                listOf(
+                    "• تذكير قبل كل صلاة (الخمس صلوات)",
+                    "• نداء الفجر: مين صاحي ومنبه الاستيقاظ",
+                    "• تذكير صيام يوم الإثنين والخميس",
+                    "• الصلاة على النبي ﷺ يوم الجمعة",
+                    "• أذكار ٣ مرات يومياً (صباح، ظهر، مساء)"
+                ).forEach { line ->
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAllow,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("allow_notifications_gate_button")
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("السماح بالإشعارات")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onLater, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("لاحقاً")
+            }
+        }
+    )
+}
+
 private data class NavDest(
     val tab: MainTab,
     val selectedIcon: ImageVector,
@@ -107,7 +210,7 @@ private data class NavDest(
 private val navDestinations = listOf(
     NavDest(MainTab.PRAYERS, Icons.Rounded.Mosque, Icons.Outlined.Mosque),
     NavDest(MainTab.QURAN, Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
-    NavDest(MainTab.ADHKAR, Icons.Rounded.Spa, Icons.Outlined.Spa),
+    NavDest(MainTab.ADHKAR, Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
     NavDest(MainTab.SOHBA, Icons.Rounded.Groups, Icons.Outlined.Groups),
     NavDest(MainTab.PROFILE, Icons.Rounded.Person, Icons.Outlined.Person)
 )

@@ -28,10 +28,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import com.example.R
 import com.example.data.model.CityPresets
 import com.example.ui.components.AvatarBadge
@@ -47,13 +51,15 @@ fun LoginScreen(
     initialName: String,
     initialContact: String,
     initialCityId: String,
-    onLoginSuccess: (name: String, contact: String, cityId: String, avatarIndex: Int) -> Unit
+    onLoginSuccess: (name: String, contact: String, cityId: String, avatarIndex: Int) -> Unit,
+    onAdminVerify: (adminName: String, password: String) -> Boolean
 ) {
     var name by remember { mutableStateOf(if (initialName == "المستخدم الصالح") "" else initialName) }
     var contact by remember { mutableStateOf(initialContact) }
     var selectedCityId by remember { mutableStateOf(initialCityId) }
     var selectedAvatar by remember { mutableIntStateOf(0) }
     var nameError by remember { mutableStateOf(false) }
+    var showAdminDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -95,20 +101,20 @@ fun LoginScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(86.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFE7BE6A).copy(alpha = 0.2f))
-                            .border(2.dp, Color(0xFFE7BE6A), CircleShape),
+                            .background(Color(0xFF075C45))
+                            .border(2.5.dp, Color(0xFFE7BE6A), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.Rounded.Mosque,
-                            contentDescription = null,
-                            tint = Color(0xFFE7BE6A),
-                            modifier = Modifier.size(38.dp)
+                        Image(
+                            painter = painterResource(R.drawable.ic_app_icon_fg),
+                            contentDescription = "شعار الصحبة الصالحة",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
                         )
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         text = appTitle,
                         fontFamily = ArefRuqaaFontFamily,
@@ -275,9 +281,94 @@ fun LoginScreen(
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    // Discreet small logo at the very bottom (no visible admin text)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { showAdminDialog = true }
+                                .testTag("login_admin_logo_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_app_icon_fg),
+                                contentDescription = appTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), CircleShape)
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showAdminDialog) {
+        var adminName by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showAdminDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("دخول لوحة المشرفين", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "أدخل اسم المشرف وكلمة المرور الخاصة بالإدارة للدخول المباشر إلى لوحة التحكم.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = adminName,
+                        onValueChange = { adminName = it; errorMsg = null },
+                        label = { Text("اسم المشرف") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_login_name_input")
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        label = { Text("كلمة المرور") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        isError = errorMsg != null,
+                        supportingText = { errorMsg?.let { Text(it) } },
+                        modifier = Modifier.fillMaxWidth().testTag("admin_login_password_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            adminName.isBlank() -> errorMsg = "يرجى إدخال اسم المشرف"
+                            onAdminVerify(adminName, password) -> showAdminDialog = false
+                            else -> errorMsg = "كلمة المرور غير صحيحة"
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_login_submit_button")
+                ) { Text("دخول اللوحة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdminDialog = false }) { Text("إلغاء") }
+            }
+        )
     }
 }
 

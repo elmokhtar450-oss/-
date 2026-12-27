@@ -171,3 +171,32 @@ data class AppConfigEntity(
     val value: String,
     val section: String = "عام"
 )
+
+@Entity(tableName = "daily_program_posts")
+data class DailyProgramPostEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val typeKey: String, // hadith, allah_name, quiz_religion, quiz_general, wird, dhikr_3x
+    val title: String,
+    val content: String,
+    val secondaryText: String = "",
+    val optionsPipe: String = "", // "optA|optB|optC|optD"
+    val correctIndex: Int = 0,
+    val answeredIndex: Int = -1,
+    val isCompleted: Boolean = false,
+    val tapCount: Int = 0,
+    val targetCount: Int = 33,
+    val createdBy: String = "الإدارة",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "fajr_wakeup_entries")
+data class FajrWakeupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val personName: String,
+    val minutesBefore: Int = 30,
+    val isAwakeNow: Boolean = false,
+    val prayedFajr: Boolean = false,
+    val wantsWakeup: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

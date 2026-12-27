@@ -52,12 +52,12 @@ fun AdhkarScreen(
     val prefs by vm.prefs.collectAsState()
     val requestedMode by vm.requestedAdhkarMode.collectAsState()
 
-    var mode by remember { mutableIntStateOf(0) } // 0 = Adhkar, 1 = Tasbih
+    var mode by remember { mutableIntStateOf(0) } // 0 = DailyProgram (15), 1 = Adhkar, 2 = Tasbih
     var selectedCategory by remember { mutableStateOf("morning") }
 
     LaunchedEffect(requestedMode) {
         requestedMode?.let {
-            mode = it
+            mode = it.coerceIn(0, 2)
             vm.consumeRequestedAdhkarMode()
         }
     }
@@ -68,14 +68,14 @@ fun AdhkarScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(top = 12.dp)
     ) {
-        // Segmented Mode Toggle
+        // Segmented Mode Toggle (3 modes)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("الأذكار اليومية" to 0, "السبحة الإلكترونية" to 1).forEach { (label, idx) ->
+            listOf("البرنامج (١٥)" to 0, "الأذكار" to 1, "السبحة" to 2).forEach { (label, idx) ->
                 val active = mode == idx
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -89,16 +89,21 @@ fun AdhkarScreen(
                         .testTag("adhkar_mode_$idx")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        if (mode == 0) {
-            AdhkarListSection(
+        when (mode) {
+            0 -> DailyProgramScreen(
+                vm = vm,
+                onJumpToAdhkar = { mode = 1 },
+                modifier = Modifier.weight(1f)
+            )
+            1 -> AdhkarListSection(
                 items = adhkar.filter { it.categoryKey == selectedCategory },
                 selectedCategory = selectedCategory,
                 onSelectCategory = { selectedCategory = it },
@@ -106,8 +111,7 @@ fun AdhkarScreen(
                 onSpeak = { vm.speakDhikr(it) },
                 onResetCategory = { vm.resetAdhkarCategory(selectedCategory) }
             )
-        } else {
-            TasbihSection(
+            else -> TasbihSection(
                 formulas = formulas,
                 lifetimeCount = prefs.tasbihLifetimeCount,
                 hapticsEnabled = prefs.tasbihHapticsEnabled,
