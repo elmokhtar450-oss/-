@@ -39,6 +39,8 @@ object SeedData {
         )
     )
 
+    private fun pad3(n: Int): String = n.toString().padStart(3, '0')
+
     val reciters = listOf(
         ReciterInfo(
             id = "alafasy",
@@ -46,6 +48,25 @@ object SeedData {
             styleAr = "حفص عن عاصم - مرتل",
             serverBaseUrl = "https://download.quranicaudio.com/quran/mishaari_raashid_al_3afaasee/",
             fallbackUrlProvider = { n -> "https://cdn.islamic.network/quran/audio-surah/128/ar.alafasy/$n.mp3" }
+        ),
+        ReciterInfo(
+            id = "yasser",
+            nameAr = "ياسر الدوسري",
+            styleAr = "إمام الحرم المكي - مرتل",
+            serverBaseUrl = "https://server11.mp3quran.net/yasser/",
+            fallbackUrlProvider = { n -> "https://download.quranicaudio.com/quran/yasser_ad-dussary/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "maher",
+            nameAr = "ماهر المعيقلي",
+            styleAr = "إمام الحرم المكي",
+            serverBaseUrl = "https://download.quranicaudio.com/quran/maher_256/"
+        ),
+        ReciterInfo(
+            id = "sudais",
+            nameAr = "عبد الرحمن السديس",
+            styleAr = "إمام الحرم المكي",
+            serverBaseUrl = "https://download.quranicaudio.com/quran/abdurrahmaan_as-sudays/"
         ),
         ReciterInfo(
             id = "husary",
@@ -67,16 +88,85 @@ object SeedData {
             fallbackUrlProvider = { n -> "https://cdn.islamic.network/quran/audio-surah/128/ar.abdulbasitmurattal/$n.mp3" }
         ),
         ReciterInfo(
-            id = "maher",
-            nameAr = "ماهر المعيقلي",
-            styleAr = "إمام الحرم المكي",
-            serverBaseUrl = "https://download.quranicaudio.com/quran/maher_256/"
+            id = "qatami",
+            nameAr = "ناصر القطامي",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://server6.mp3quran.net/qtm/",
+            fallbackUrlProvider = { n -> "https://download.quranicaudio.com/quran/nasser_alqatami/${pad3(n)}.mp3" }
         ),
         ReciterInfo(
-            id = "sudais",
-            nameAr = "عبد الرحمن السديس",
+            id = "ghamdi",
+            nameAr = "سعد الغامدي",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://download.quranicaudio.com/quran/sa3d_al-ghaamidi/complete/",
+            fallbackUrlProvider = { n -> "https://server7.mp3quran.net/s_gmd/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "shuraim",
+            nameAr = "سعود الشريم",
             styleAr = "إمام الحرم المكي",
-            serverBaseUrl = "https://download.quranicaudio.com/quran/abdurrahmaan_as-sudays/"
+            serverBaseUrl = "https://download.quranicaudio.com/quran/sa3ood_al-shuraym/",
+            fallbackUrlProvider = { n -> "https://server7.mp3quran.net/shur/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "ajmi",
+            nameAr = "أحمد بن علي العجمي",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://download.quranicaudio.com/quran/ahmed_ibn_3ali_al-3ajamy/",
+            fallbackUrlProvider = { n -> "https://server10.mp3quran.net/ajm/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "fares",
+            nameAr = "فارس عباد",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://server8.mp3quran.net/frs_a/",
+            fallbackUrlProvider = { n -> "https://download.quranicaudio.com/quran/fares/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "jleel",
+            nameAr = "خالد الجليل",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://server10.mp3quran.net/jleel/"
+        ),
+        ReciterInfo(
+            id = "shatri",
+            nameAr = "أبو بكر الشاطري",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://server11.mp3quran.net/shatri/",
+            fallbackUrlProvider = { n -> "https://download.quranicaudio.com/quran/abu_bakr_ash-shatree/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "balilah",
+            nameAr = "بندر بليلة",
+            styleAr = "إمام الحرم المكي",
+            serverBaseUrl = "https://server6.mp3quran.net/balilah/"
+        ),
+        ReciterInfo(
+            id = "ayyub",
+            nameAr = "محمد أيوب",
+            styleAr = "إمام المسجد النبوي سابقاً",
+            serverBaseUrl = "https://download.quranicaudio.com/quran/muhammad_ayyoob/",
+            fallbackUrlProvider = { n -> "https://server8.mp3quran.net/ayyub/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "rifai",
+            nameAr = "هاني الرفاعي",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://server8.mp3quran.net/hani/",
+            fallbackUrlProvider = { n -> "https://download.quranicaudio.com/quran/hani_ar_rifai/${pad3(n)}.mp3" }
+        ),
+        ReciterInfo(
+            id = "banna",
+            nameAr = "محمود علي البنا",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://server8.mp3quran.net/bna/"
+        ),
+        ReciterInfo(
+            id = "jibreel",
+            nameAr = "محمد جبريل",
+            styleAr = "حفص عن عاصم - مرتل",
+            serverBaseUrl = "https://download.quranicaudio.com/quran/muhammad_jibreel/complete/",
+            fallbackUrlProvider = { n -> "https://server8.mp3quran.net/jbrl/${pad3(n)}.mp3" }
         )
     )
 

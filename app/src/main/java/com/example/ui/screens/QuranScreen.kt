@@ -406,35 +406,53 @@ fun QuranScreen(
             onDismissRequest = { showReciterDialog = false },
             title = {
                 Text(
-                    "اختيار القارئ (تلاوات مباشرة)",
+                    "اختيار القارئ (${SeedData.reciters.size} قارئاً)",
                     fontFamily = AmiriFontFamily,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SeedData.reciters.forEach { r ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(SeedData.reciters, key = { "reciter_${it.id}" }) { r ->
                         val selected = r.id == prefs.selectedReciterId
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 52.dp)
                                 .clickable {
                                     vm.setReciter(r.id)
                                     showReciterDialog = false
                                 }
+                                .testTag("reciter_item_${r.id}")
                         ) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
                                     if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = null,
+                                    contentDescription = if (selected) "محدد" else "غير محدد",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(r.nameAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(r.styleAr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        r.nameAr,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        r.styleAr,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }

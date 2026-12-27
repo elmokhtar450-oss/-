@@ -163,6 +163,19 @@ fun LoginScreen(
 
                     Spacer(Modifier.height(12.dp))
 
+                    Text(
+                        text = "تصميم وتطوير المطور عمر مختار",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_developer_credit")
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
                     // Discreet small logo at the very bottom (NO visible admin text)
                     Box(
                         modifier = Modifier
@@ -523,6 +536,17 @@ fun CompleteProfileScreen(
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        text = "تصميم وتطوير المطور عمر مختار",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
