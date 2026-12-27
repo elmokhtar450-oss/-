@@ -246,7 +246,7 @@ private fun CirclesTabContent(
             )
         }
         // Active Circle Card(s)
-        items(circles, key = { it.id }) { circle ->
+        items(circles, key = { "circle_${it.id}" }) { circle ->
             Card(
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
@@ -291,7 +291,7 @@ private fun CirclesTabContent(
             )
         }
 
-        items(members, key = { it.id }) { m ->
+        items(members, key = { "member_${it.id}" }) { m ->
             val prayerFlags = listOf(m.fajrDone, m.dhuhrDone, m.asrDone, m.maghribDone, m.ishaDone)
             val prayerNames = listOf("ف", "ظ", "ع", "م", "ش")
             Surface(
@@ -369,7 +369,7 @@ private fun CirclesTabContent(
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(title = "سجل التذكيرات والتشجيع")
             }
-            items(nudges.take(6), key = { it.id }) { n ->
+            items(nudges.take(6), key = { "nudge_${it.id}" }) { n ->
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -622,7 +622,7 @@ private fun CompetitionsTabContent(
                 subtitle = "مؤقت لكل سؤال ومنع تغيير الإجابة بعد الإرسال"
             )
         }
-        items(quizzes, key = { it.id }) { quiz ->
+        items(quizzes, key = { "quiz_${it.id}" }) { quiz ->
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -672,7 +672,7 @@ private fun CompetitionsTabContent(
                 Spacer(Modifier.height(4.dp))
                 SectionHeader(title = "نتائجك السابقة")
             }
-            items(attempts, key = { it.id }) { a ->
+            items(attempts, key = { "attempt_${it.id}" }) { a ->
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
