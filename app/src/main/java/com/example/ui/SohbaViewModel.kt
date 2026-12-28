@@ -8,10 +8,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.SohbaApp
+import com.example.data.cloud.CloudConstants
 import com.example.data.local.*
 import com.example.data.model.*
+import com.example.notifications.AdhanPlayerService
 import com.example.notifications.ReminderNotifier
 import com.example.ui.theme.ThemeMode
+import com.example.util.AdminAccessLevel
 import com.example.util.AdminAuthHelper
 import com.example.util.AudioPlaybackState
 import com.example.util.PrayerSchedule
@@ -120,6 +123,9 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     private val _subScreen = MutableStateFlow<SubScreen>(SubScreen.None)
     val subScreen: StateFlow<SubScreen> = _subScreen.asStateFlow()
 
+    private val _adminAccessLevel = MutableStateFlow(AdminAccessLevel.NONE)
+    val adminAccessLevel: StateFlow<AdminAccessLevel> = _adminAccessLevel.asStateFlow()
+
     private val _tick = MutableStateFlow(System.currentTimeMillis())
 
     private val _toastMessage = MutableStateFlow<String?>(null)
@@ -179,12 +185,23 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            // Keep exact Adhan alarms synced whenever city, method, muadhin, or prayer notif toggle changes
-            prefs.map { Triple(it.cityId, it.calculationMethod, it.selectedMuadhinId to it.prayerNotificationsEnabled) }
+            // Keep exact Adhan alarms & post-prayer/morning adhkar synced whenever prefs change
+            prefs.map {
+                Triple(
+                    it.cityId to it.calculationMethod,
+                    it.selectedMuadhinId to it.prayerNotificationsEnabled,
+                    it.halfHourDhikrEnabled
+                )
+            }
                 .distinctUntilChanged()
-                .collect {
-                    if (prefs.value.prayerNotificationsEnabled) {
+                .collect { (_, muadhinNotif, halfHourEnabled) ->
+                    if (muadhinNotif.second) {
                         scheduleAllExactAdhanAlarms()
+                    }
+                    if (halfHourEnabled) {
+                        ReminderNotifier.scheduleHalfHourDhikr(app, 0)
+                    } else {
+                        ReminderNotifier.cancelHalfHourDhikr(app)
                     }
                 }
         }
@@ -211,13 +228,14 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         "https://cdn.aladhan.com/audio/adhans/a1.mp3"
                     }
-                    audio.playStream("adhan_${muadhin.id}_${prayer.key}", muadhin.sampleUrl, "أذان ${prayer.labelAr} • ${muadhin.nameAr}", fallback)
-                    ReminderNotifier.showNotification(
-                        app,
-                        ReminderNotifier.CHANNEL_PRAYER,
-                        5100 + prayer.ordinal,
-                        "حان الآن أذان ${prayer.labelAr}",
-                        "حيَّ على الصلاة • حيَّ على الفلاح 🤍"
+                    val timeText = PrayerTimesCalculator.formatMinutes12h(prayerMin)
+                    AdhanPlayerService.start(
+                        context = app,
+                        prayerLabel = prayer.labelAr,
+                        prayerTimeText = timeText,
+                        muadhinName = muadhin.nameAr,
+                        adhanUrl = muadhin.sampleUrl,
+                        fallbackUrl = fallback
                     )
                     _toastMessage.value = "حان الآن موعد أذان ${prayer.labelAr} 🕌"
                     // Re-schedule tomorrow's alarm for this prayer
@@ -226,6 +244,28 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 break
             }
         }
+    }
+
+    fun testFullScreenAdhan() {
+        val p = prefs.value
+        val sched = schedule.value
+        val next = sched.nextPrayer
+        val nextMin = sched.timesMinutes[next] ?: 12 * 60
+        val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
+            ?: SeedData.muadhins.first()
+        val fallback = if (muadhin.id == "makkah") {
+            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+        } else {
+            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
+        }
+        AdhanPlayerService.start(
+            context = app,
+            prayerLabel = next.labelAr,
+            prayerTimeText = PrayerTimesCalculator.formatMinutes12h(nextMin),
+            muadhinName = muadhin.nameAr,
+            adhanUrl = muadhin.sampleUrl,
+            fallbackUrl = fallback
+        )
     }
 
     fun scheduleAllExactAdhanAlarms() {
@@ -254,9 +294,69 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 requestCode = 6000 + idx,
                 triggerAtMillis = targetCal.timeInMillis,
                 prayerLabel = prayer.labelAr,
+                prayerTimeText = PrayerTimesCalculator.formatMinutes12h(prayerMin),
+                muadhinName = muadhin.nameAr,
                 adhanUrl = muadhin.sampleUrl,
                 fallbackUrl = fallback
             )
+
+            // Post-prayer adhkar reminder (+10 min after each of the 5 prayers)
+            val postPrayerMin = (prayerMin + 10) % 1440
+            val postPrayerCal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, postPrayerMin / 60)
+                set(Calendar.MINUTE, postPrayerMin % 60)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (postPrayerMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
+            }
+            ReminderNotifier.schedulePrayerReminder(
+                context = app,
+                requestCode = 6200 + idx,
+                triggerAtMillis = postPrayerCal.timeInMillis,
+                title = "أذكار بعد صلاة ${prayer.labelAr} 🤍",
+                body = "أستغفر الله (٣ مرات) • اللهم أنت السلام ومنك السلام • سبحان الله (٣٣) والحمد لله (٣٣) والله أكبر (٣٣)"
+            )
+
+            // Post-Fajr Morning Adhkar reminder (+20 min after Fajr)
+            if (prayer == PrayerType.FAJR) {
+                val morningMin = (prayerMin + 20) % 1440
+                val morningCal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, morningMin / 60)
+                    set(Calendar.MINUTE, morningMin % 60)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (morningMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
+                }
+                ReminderNotifier.schedulePrayerReminder(
+                    context = app,
+                    requestCode = 6300,
+                    triggerAtMillis = morningCal.timeInMillis,
+                    title = "أذكار الصباح بعد صلاة الفجر 🌅",
+                    body = "أصبحنا وأصبح الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له — افتح أذكار الصباح الآن"
+                )
+            }
+        }
+        if (p.halfHourDhikrEnabled) {
+            ReminderNotifier.scheduleHalfHourDhikr(app, 0)
+        }
+    }
+
+    fun setGender(gender: String) {
+        viewModelScope.launch {
+            repo.prefs.setGender(gender)
+        }
+    }
+
+    fun setHalfHourDhikrEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.prefs.setHalfHourDhikrEnabled(enabled)
+            if (enabled) {
+                ReminderNotifier.scheduleHalfHourDhikr(app, 0)
+                _toastMessage.value = "تم تفعيل تذكير الصلاة على النبي والذكر كل ٣٠ دقيقة 🤍"
+            } else {
+                ReminderNotifier.cancelHalfHourDhikr(app)
+                _toastMessage.value = "تم إيقاف تذكير كل ٣٠ دقيقة"
+            }
         }
     }
 
@@ -327,18 +427,18 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun verifyAndOpenAdmin(adminName: String, password: String): Boolean {
-        val cleanName = adminName.trim()
-        if (cleanName.isBlank()) return false
-        return if (AdminAuthHelper.verifyPasscode(password)) {
-            viewModelScope.launch {
-                repo.prefs.setActiveAdminName(cleanName)
-            }
-            _subScreen.value = SubScreen.Admin
-            _toastMessage.value = "أهلاً بك يا $cleanName في لوحة المشرفين"
-            true
-        } else {
-            false
+        val level = AdminAuthHelper.resolveAccessLevel(password)
+        if (level == AdminAccessLevel.NONE) return false
+        val cleanName = adminName.trim().ifBlank {
+            if (level == AdminAccessLevel.SUPER_ADMIN) "الإدارة" else "مشرف المحتوى"
         }
+        _adminAccessLevel.value = level
+        viewModelScope.launch {
+            repo.prefs.setActiveAdminName(cleanName)
+        }
+        _subScreen.value = SubScreen.Admin
+        _toastMessage.value = "مرحباً بك يا $cleanName"
+        return true
     }
 
     fun selectTab(tab: MainTab) {
@@ -846,9 +946,14 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.resetDhikr3x(post) }
     }
 
+    private fun currentPublicLabel(): String {
+        val p = prefs.value
+        return CloudConstants.publicLabelFor(p.gender, p.userName, p.userPhoneOrEmail)
+    }
+
     fun checkInFajrAwake() {
         viewModelScope.launch {
-            val name = prefs.value.userName.ifBlank { "أخ من الصحبة" }
+            val name = currentPublicLabel()
             val today = repo.todayKey()
             repo.prefs.setFajrCheckin(today, "awake")
             val existing = fajrWakeups.value.firstOrNull { it.personName == name }
@@ -863,7 +968,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkInFajrPrayed() {
         viewModelScope.launch {
-            val name = prefs.value.userName.ifBlank { "أخ من الصحبة" }
+            val name = currentPublicLabel()
             val today = repo.todayKey()
             repo.prefs.setFajrCheckin(today, "prayed")
             val existing = fajrWakeups.value.firstOrNull { it.personName == name }
@@ -878,11 +983,16 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addFajrWakeupRequest(name: String, minutesBefore: Int) {
-        val clean = name.trim().ifBlank { prefs.value.userName.ifBlank { "عضو الصحبة" } }
+        val p = prefs.value
+        val publicSafeName = if (p.gender == "female") {
+            CloudConstants.publicLabelFor("female", "", p.userPhoneOrEmail)
+        } else {
+            name.trim().ifBlank { p.userName.ifBlank { "عضو الصحبة" } }
+        }
         viewModelScope.launch {
-            repo.addFajrWakeupEntry(clean, minutesBefore, isAwakeNow = false, prayedFajr = false, wantsWakeup = true)
+            repo.addFajrWakeupEntry(publicSafeName, minutesBefore, isAwakeNow = false, prayedFajr = false, wantsWakeup = true)
             scheduleFajrWakeupAlarm(minutesBefore)
-            _toastMessage.value = "تم تسجيل $clean في قائمة إيقاظ الفجر قبل الأذان بـ $minutesBefore دقيقة"
+            _toastMessage.value = "تم تسجيل طلب إيقاظ الفجر قبل الأذان بـ $minutesBefore دقيقة"
         }
     }
 
@@ -1001,6 +1111,55 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.createQuizWithQuestion(title, category, rewardXp, seconds, questionText, options, correctIndex, explanation, "${adminLabel(role)} (${role.labelAr})")
             _toastMessage.value = "تم نشر المسابقة الجديدة بنجاح"
+        }
+    }
+
+    fun adminCreateQuizWithQuestions(
+        title: String,
+        category: String,
+        rewardXp: Int,
+        seconds: Int,
+        questions: List<QuizQuestionEntity>,
+        role: AdminRole
+    ) {
+        viewModelScope.launch {
+            repo.createQuizWithQuestions(
+                title = title,
+                category = category,
+                rewardXp = rewardXp,
+                seconds = seconds,
+                questions = questions,
+                roleLabel = "${adminLabel(role)} (${role.labelAr})"
+            )
+            _toastMessage.value = "تم نشر المسابقة (${questions.size} أسئلة) بنجاح"
+        }
+    }
+
+    fun adminAddQuestionToQuiz(
+        quizId: Int,
+        questionText: String,
+        options: List<String>,
+        correctIndex: Int,
+        explanation: String,
+        role: AdminRole
+    ) {
+        viewModelScope.launch {
+            repo.addQuestionToQuiz(
+                quizId = quizId,
+                questionText = questionText,
+                options = options,
+                correctIndex = correctIndex,
+                explanation = explanation,
+                roleLabel = "${adminLabel(role)} (${role.labelAr})"
+            )
+            _toastMessage.value = "تمت إضافة السؤال للمسابقة بنجاح"
+        }
+    }
+
+    fun adminDeleteQuizQuestion(questionId: Int, role: AdminRole) {
+        viewModelScope.launch {
+            repo.deleteQuizQuestion(questionId, "${adminLabel(role)} (${role.labelAr})")
+            _toastMessage.value = "تم حذف السؤال"
         }
     }
 

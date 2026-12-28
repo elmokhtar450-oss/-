@@ -26,6 +26,7 @@ import com.example.ui.SohbaViewModel
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MosqueEmerald
+import com.example.util.AdminAccessLevel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,22 +53,49 @@ fun AdminScreen(
     val cloudDir by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
 
-    var selectedRole by remember { mutableStateOf(AdminRole.SUPER_ADMIN) }
-    var section by remember { mutableIntStateOf(0) }
-    val tabs = listOf("التحليلات", "المهام", "البرنامج اليومي", "نداء الفجر", "نصوص التطبيق", "الحسابات", "الأذكار", "المسابقات", "الإشعارات", "السجل")
+    val allQuestions by vm.allQuestions.collectAsState()
+    val accessLevel by vm.adminAccessLevel.collectAsState()
+    val isFullAdmin = accessLevel == AdminAccessLevel.SUPER_ADMIN ||
+        (accessLevel == AdminAccessLevel.NONE && isLiveCloudAdmin)
+    val selectedRole = if (isFullAdmin) AdminRole.SUPER_ADMIN else AdminRole.CONTENT_ADMIN
+
+    val visibleTabs = remember(isFullAdmin) {
+        if (isFullAdmin) {
+            listOf(
+                0 to "التحليلات",
+                1 to "المهام",
+                2 to "البرنامج اليومي",
+                3 to "نداء الفجر",
+                4 to "نصوص التطبيق",
+                5 to "الحسابات",
+                6 to "الأذكار",
+                7 to "المسابقات",
+                8 to "الإشعارات",
+                9 to "السجل"
+            )
+        } else {
+            listOf(
+                2 to "البرنامج اليومي",
+                6 to "الأذكار",
+                7 to "المسابقات"
+            )
+        }
+    }
+    var activeTabId by remember(visibleTabs) { mutableIntStateOf(visibleTabs.first().first) }
 
     var editingConfig by remember { mutableStateOf<AppConfigEntity?>(null) }
     var editingMember by remember { mutableStateOf<SohbaMemberEntity?>(null) }
     var showAddMember by remember { mutableStateOf(false) }
+    var managingQuiz by remember { mutableStateOf<QuizEntity?>(null) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text("لوحة تحكم المشرفين", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        Text("لوحة التحكم", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                         Text(
-                            "المشرف الحالي: ${prefs.activeAdminName.ifBlank { selectedRole.labelAr }}",
+                            prefs.activeAdminName.ifBlank { if (isFullAdmin) "الإدارة" else "مشرف المحتوى" },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -87,28 +115,12 @@ fun AdminScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            // Role Picker
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(AdminRole.entries) { role ->
-                    FilterChip(
-                        selected = selectedRole == role,
-                        onClick = { selectedRole = role },
-                        label = { Text(role.labelAr) },
-                        leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-            }
-
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(tabs.size) { idx ->
-                    val active = section == idx
+                items(visibleTabs, key = { "admin_tab_${it.first}" }) { (tabId, label) ->
+                    val active = activeTabId == tabId
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -116,16 +128,16 @@ fun AdminScreen(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(50))
-                            .clickable { section = idx }
+                            .clickable { activeTabId = tabId }
                     ) {
                         Box(modifier = Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                            Text(tabs[idx], style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            when (section) {
+            when (activeTabId) {
                 // Analytics
                 0 -> {
                     val loggedCount = history.count { it.statusKey == "on_time" || it.statusKey == "in_mosque" }
@@ -608,53 +620,158 @@ fun AdminScreen(
                     }
                 }
 
-                // Quizzes CRUD
+                // Quizzes Multi-Question Builder & Management
                 7 -> {
                     var title by remember { mutableStateOf("") }
+                    var category by remember { mutableStateOf("مسابقة دينية") }
+                    var rewardStr by remember { mutableStateOf("100") }
+                    var secondsStr by remember { mutableStateOf("20") }
+
                     var qText by remember { mutableStateOf("") }
                     var optA by remember { mutableStateOf("") }
                     var optB by remember { mutableStateOf("") }
                     var optC by remember { mutableStateOf("") }
                     var optD by remember { mutableStateOf("") }
+                    var explanation by remember { mutableStateOf("") }
                     var correct by remember { mutableIntStateOf(0) }
+                    val draftQuestions = remember { mutableStateListOf<QuizQuestionEntity>() }
 
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            Card(shape = RoundedCornerShape(20.dp)) {
+                        item(key = "quiz_builder_card") {
+                            Card(shape = RoundedCornerShape(22.dp)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("إنشاء مسابقة جديدة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("إنشاء مسابقة متعددة الأسئلة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان المسابقة") }, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(value = qText, onValueChange = { qText = it }, label = { Text("السؤال الأول") }, modifier = Modifier.fillMaxWidth())
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("التصنيف") }, modifier = Modifier.weight(1f))
+                                        OutlinedTextField(value = rewardStr, onValueChange = { rewardStr = it.filter { c -> c.isDigit() } }, label = { Text("النقاط") }, modifier = Modifier.width(86.dp))
+                                        OutlinedTextField(value = secondsStr, onValueChange = { secondsStr = it.filter { c -> c.isDigit() } }, label = { Text("ث/سؤال") }, modifier = Modifier.width(86.dp))
+                                    }
+
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    Text(
+                                        "أضف سؤالاً إلى هذه المسابقة (المضاف حالياً: ${draftQuestions.size}):",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    OutlinedTextField(value = qText, onValueChange = { qText = it }, label = { Text("نص السؤال") }, modifier = Modifier.fillMaxWidth())
                                     OutlinedTextField(value = optA, onValueChange = { optA = it }, label = { Text("الخيار ١") }, modifier = Modifier.fillMaxWidth())
                                     OutlinedTextField(value = optB, onValueChange = { optB = it }, label = { Text("الخيار ٢") }, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(value = optC, onValueChange = { optC = it }, label = { Text("الخيار ٣") }, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(value = optD, onValueChange = { optD = it }, label = { Text("الخيار ٤") }, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = optC, onValueChange = { optC = it }, label = { Text("الخيار ٣ (اختياري)") }, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = optD, onValueChange = { optD = it }, label = { Text("الخيار ٤ (اختياري)") }, modifier = Modifier.fillMaxWidth())
+                                    OutlinedTextField(value = explanation, onValueChange = { explanation = it }, label = { Text("الشرح بعد الإجابة (اختياري)") }, modifier = Modifier.fillMaxWidth())
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         (0..3).forEach { i ->
                                             FilterChip(selected = correct == i, onClick = { correct = i }, label = { Text("صحيح: ${i + 1}") }, modifier = Modifier.heightIn(min = 48.dp))
                                         }
                                     }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            draftQuestions.add(
+                                                QuizQuestionEntity(
+                                                    quizId = 0,
+                                                    questionText = qText.trim(),
+                                                    optionA = optA.trim(),
+                                                    optionB = optB.trim(),
+                                                    optionC = optC.trim(),
+                                                    optionD = optD.trim(),
+                                                    correctIndex = correct,
+                                                    explanation = explanation.trim()
+                                                )
+                                            )
+                                            qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
+                                        },
+                                        enabled = qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("أضف هذا السؤال للقائمة (${draftQuestions.size})")
+                                    }
+
+                                    if (draftQuestions.isNotEmpty()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        draftQuestions.forEachIndexed { idx, dq ->
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text("${idx + 1}. ${dq.questionText}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                                        Text("الإجابة الصحيحة: خيار ${dq.correctIndex + 1}", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
+                                                    }
+                                                    IconButton(onClick = { draftQuestions.removeAt(idx) }) {
+                                                        Icon(Icons.Rounded.Close, contentDescription = "إزالة السؤال", tint = MaterialTheme.colorScheme.error)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(Modifier.height(4.dp))
                                     Button(
                                         onClick = {
-                                            vm.adminCreateQuiz(
-                                                title = title, category = "مسابقة مشرف", rewardXp = 100, seconds = 20,
-                                                questionText = qText, options = listOf(optA, optB, optC, optD),
-                                                correctIndex = correct, explanation = "تمت إضافته من لوحة المشرفين", role = selectedRole
+                                            val finalQuestions = draftQuestions.toMutableList()
+                                            if (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank()) {
+                                                finalQuestions.add(
+                                                    QuizQuestionEntity(
+                                                        quizId = 0,
+                                                        questionText = qText.trim(),
+                                                        optionA = optA.trim(),
+                                                        optionB = optB.trim(),
+                                                        optionC = optC.trim(),
+                                                        optionD = optD.trim(),
+                                                        correctIndex = correct,
+                                                        explanation = explanation.trim()
+                                                    )
+                                                )
+                                            }
+                                            vm.adminCreateQuizWithQuestions(
+                                                title = title,
+                                                category = category,
+                                                rewardXp = rewardStr.toIntOrNull() ?: 100,
+                                                seconds = secondsStr.toIntOrNull() ?: 20,
+                                                questions = finalQuestions,
+                                                role = selectedRole
                                             )
-                                            title = ""; qText = ""; optA = ""; optB = ""; optC = ""; optD = ""
+                                            title = ""; qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
+                                            draftQuestions.clear()
                                         },
-                                        enabled = title.isNotBlank() && qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank(),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) { Text("نشر المسابقة") }
+                                        enabled = title.isNotBlank() && (draftQuestions.isNotEmpty() || (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank())),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                                    ) {
+                                        val countPreview = draftQuestions.size + if (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank()) 1 else 0
+                                        Text("نشر المسابقة بالكامل ($countPreview أسئلة)", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
-                        items(quizzes, key = { it.id }) { q ->
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                        items(quizzes, key = { "adm_quiz_${it.id}" }) { q ->
+                            val qCount = allQuestions.count { it.quizId == q.id }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { managingQuiz = q }
+                            ) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(q.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text("${q.categoryLabel} • +${q.rewardXp} نقطة", style = MaterialTheme.typography.bodySmall)
+                                        Text("${q.categoryLabel} • $qCount أسئلة • +${q.rewardXp} نقطة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { managingQuiz = q },
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("الأسئلة ($qCount)")
                                     }
                                     IconButton(onClick = { vm.adminDeleteQuiz(q.id, selectedRole) }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "حذف المسابقة", tint = MaterialTheme.colorScheme.error)
@@ -808,6 +925,73 @@ fun AdminScreen(
                 }, enabled = name.isNotBlank()) { Text("حفظ") }
             },
             dismissButton = { TextButton(onClick = { editingMember = null }) { Text("إلغاء") } }
+        )
+    }
+
+    // Manage Existing Quiz Questions Dialog (view / add / delete)
+    managingQuiz?.let { quiz ->
+        val quizQuestions = allQuestions.filter { it.quizId == quiz.id }
+        var newQ by remember { mutableStateOf("") }
+        var o1 by remember { mutableStateOf("") }
+        var o2 by remember { mutableStateOf("") }
+        var o3 by remember { mutableStateOf("") }
+        var o4 by remember { mutableStateOf("") }
+        var exp by remember { mutableStateOf("") }
+        var ans by remember { mutableIntStateOf(0) }
+
+        AlertDialog(
+            onDismissRequest = { managingQuiz = null },
+            title = { Text("أسئلة مسابقة: ${quiz.title} (${quizQuestions.size})", fontWeight = FontWeight.Bold) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(quizQuestions, key = { "mq_${it.id}" }) { qq ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(qq.questionText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text("الصحيح: خيار ${qq.correctIndex + 1}", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
+                                }
+                                IconButton(onClick = { vm.adminDeleteQuizQuestion(qq.id, selectedRole) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف السؤال", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                    item(key = "mq_add_form") {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("إضافة سؤال جديد لهذه المسابقة:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(value = newQ, onValueChange = { newQ = it }, label = { Text("نص السؤال") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = o1, onValueChange = { o1 = it }, label = { Text("خيار ١") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = o2, onValueChange = { o2 = it }, label = { Text("خيار ٢") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = o3, onValueChange = { o3 = it }, label = { Text("خيار ٣ (اختياري)") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = o4, onValueChange = { o4 = it }, label = { Text("خيار ٤ (اختياري)") }, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = exp, onValueChange = { exp = it }, label = { Text("شرح الإجابة (اختياري)") }, modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                (0..3).forEach { i ->
+                                    FilterChip(selected = ans == i, onClick = { ans = i }, label = { Text("${i + 1}") }, modifier = Modifier.heightIn(min = 48.dp))
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    vm.adminAddQuestionToQuiz(quiz.id, newQ, listOf(o1, o2, o3, o4), ans, exp, selectedRole)
+                                    newQ = ""; o1 = ""; o2 = ""; o3 = ""; o4 = ""; exp = ""; ans = 0
+                                },
+                                enabled = newQ.isNotBlank() && o1.isNotBlank() && o2.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text("إضافة السؤال الآن")
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { managingQuiz = null }) { Text("إغلاق") }
+            }
         )
     }
 }

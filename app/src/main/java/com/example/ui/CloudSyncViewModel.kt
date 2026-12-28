@@ -132,6 +132,7 @@ class CloudSyncViewModel(
         xp: Int,
         streakDays: Int,
         avatarIndex: Int,
+        gender: String = "male",
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -148,17 +149,28 @@ class CloudSyncViewModel(
                 xp = existing?.xp ?: xp,
                 streakDays = existing?.streakDays ?: streakDays,
                 avatarIndex = avatarIndex,
+                gender = gender,
                 existingActiveAccount = existing?.activeAccount ?: true,
                 isNewProfile = (existing == null)
             )
             _isSaving.value = false
             result.onSuccess {
-                _feedbackMessage.value = "تم حفظ حسابك وظهورك في قائمة الصحبة العالمية 🤍"
+                _feedbackMessage.value = if (gender == "female") {
+                    "تم حفظ حسابك بخصوصية تامة — لن يظهر اسمك في الصحبة أبداً 🤍"
+                } else {
+                    "تم حفظ حسابك وظهورك في قائمة الصحبة العالمية 🤍"
+                }
                 onDone()
             }.onFailure { e ->
                 _feedbackMessage.value = friendlyCloudErrorAr(e)
             }
         }
+    }
+
+    private fun myPublicLabel(): String {
+        val prof = userProfile.value
+        if (prof != null) return prof.publicDisplayLabel()
+        return userDisplayFallback.ifBlank { "عضو الصحبة" }
     }
 
     @Suppress("MissingPermission")
@@ -218,8 +230,8 @@ class CloudSyncViewModel(
         customMessage: String,
         onSuccess: () -> Unit = {}
     ) {
-        val myName = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
-            ?: userDisplayFallback.ifBlank { "عضو الصحبة" }
+        val myName = myPublicLabel()
+        val receiverLabel = receiver.publicDisplayLabel()
 
         // Enforce 3-second cooldown feedback before re-reminding same member
         val now = System.currentTimeMillis()
@@ -232,7 +244,7 @@ class CloudSyncViewModel(
         // Prevent reminding someone who already prayed that prayer today
         val today = CloudConstants.todayDateKey()
         if (receiver.hasPrayedToday(prayer.key, today)) {
-            _feedbackMessage.value = "ما شاء الله! ${receiver.displayName} سجّل صلاة ${prayer.labelAr} بالفعل 🤍"
+            _feedbackMessage.value = "ما شاء الله! $receiverLabel سجّل صلاة ${prayer.labelAr} بالفعل 🤍"
             return
         }
 
@@ -242,7 +254,7 @@ class CloudSyncViewModel(
                 senderUid = uid,
                 senderName = myName,
                 receiverUid = receiver.userId,
-                receiverName = receiver.displayName,
+                receiverName = receiverLabel,
                 prayerKey = prayer.key,
                 prayerLabel = prayer.labelAr,
                 message = customMessage.ifBlank { prayer.defaultMsg }
@@ -250,7 +262,7 @@ class CloudSyncViewModel(
             _isSaving.value = false
             res.onSuccess {
                 _reminderCooldownMap.value = _reminderCooldownMap.value + (receiver.userId to System.currentTimeMillis())
-                _feedbackMessage.value = "تم إرسال تذكير صلاة ${prayer.labelAr} إلى ${receiver.displayName} 🤍"
+                _feedbackMessage.value = "تم إرسال تذكير صلاة ${prayer.labelAr} إلى $receiverLabel 🤍"
                 onSuccess()
                 delay(3100L)
                 _reminderCooldownMap.value = _reminderCooldownMap.value - receiver.userId
@@ -290,8 +302,7 @@ class CloudSyncViewModel(
     ) {
         val round = khatmahMeta.value.roundNumber
         val existing = khatmahJuzMap.value[juzNumber]
-        val myName = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
-            ?: userDisplayFallback.ifBlank { "عضو الصحبة" }
+        val myName = myPublicLabel()
 
         when {
             existing == null || existing.status == "available" -> {
@@ -452,25 +463,26 @@ class CloudSyncViewModel(
 
     fun postFajrWakeupGlobal(message: String, status: String = "waiting") {
         val prof = userProfile.value ?: return
+        val safeName = prof.publicDisplayLabel()
         viewModelScope.launch {
-            val res = repo.postFajrWakeup(uid, prof.displayName, prof.governorate, message, status)
+            val res = repo.postFajrWakeup(uid, safeName, prof.governorate, message, status)
             _feedbackMessage.value = if (res.isSuccess) "تم نشر نداء الفجر للجميع 🤍" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }
 
     fun sendWakeupPing(receiver: CloudSohbaMember, message: String = "أنت صاحي ولا لأ عشان صلاة الفجر؟ 🤍") {
-        val myName = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
-            ?: userDisplayFallback.ifBlank { "عضو الصحبة" }
+        val myName = myPublicLabel()
+        val receiverLabel = receiver.publicDisplayLabel()
         viewModelScope.launch {
             val res = repo.sendWakeupPing(
                 senderUid = uid,
                 senderName = myName,
                 receiverUid = receiver.userId,
-                receiverName = receiver.displayName,
+                receiverName = receiverLabel,
                 message = message
             )
             _feedbackMessage.value = if (res.isSuccess) {
-                "تم إرسال سؤال «أنت صاحي؟» إلى ${receiver.displayName} — بانتظار رده!"
+                "تم إرسال سؤال «أنت صاحي؟» إلى $receiverLabel — بانتظار رده!"
             } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }

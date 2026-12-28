@@ -1,6 +1,7 @@
 package com.example.notifications
 
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,6 +12,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -19,8 +21,24 @@ import com.example.R
 
 object ReminderNotifier {
     const val CHANNEL_PRAYER = "sohba_prayer_channel"
-    const val CHANNEL_ADHAN = "sohba_adhan_channel"
+    const val CHANNEL_ADHAN = "sohba_adhan_overlay_channel"
+    const val CHANNEL_WAKE_PROMPT = "sohba_wake_prompt_channel"
     const val CHANNEL_SOHBA = "sohba_social_channel"
+
+    const val REQ_HALF_HOUR_DHIKR = 7100
+
+    val HALF_HOUR_SALAWAT_AND_ADHKAR = listOf(
+        "اللَّهُمَّ صَلِّ وَسَلِّمْ وَبَارِكْ عَلَى نَبِيِّنَا مُحَمَّدٍ ﷺ",
+        "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
+        "أَسْتَغْفِرُ اللَّهَ الْعَظِيمَ وَأَتُوبُ إِلَيْهِ",
+        "لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ",
+        "سُبْحَانَ اللَّهِ، وَالْحَمْدُ لِلَّهِ، وَلَا إِلَهَ إِلَّا اللَّهُ، وَاللَّهُ أَكْبَرُ",
+        "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ الْعَلِيِّ الْعَظِيمِ",
+        "حَسْبُنَا اللَّهُ وَنِعْمَ الْوَكِيلُ",
+        "لَا إِلَهَ إِلَّا أَنْتَ سُبْحَانَكَ إِنِّي كُنْتُ مِنَ الظَّالِمِينَ",
+        "اللَّهُمَّ أَعِنِّي عَلَى ذِكْرِكَ وَشُكْرِكَ وَحُسْنِ عِبَادَتِكَ",
+        "صَلُّوا عَلَى مَنْ يُنَادِي يَوْمَ الْقِيَامَةِ: أُمَّتِي أُمَّتِي ﷺ"
+    )
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -33,6 +51,7 @@ object ReminderNotifier {
                 description = context.getString(R.string.prayer_channel_desc)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 450, 200, 450, 200, 450)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setSound(
                     RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
                     AudioAttributes.Builder()
@@ -43,14 +62,34 @@ object ReminderNotifier {
             }
             val adhanChannel = NotificationChannel(
                 CHANNEL_ADHAN,
-                "أذان الصلاة المباشر",
+                "أذان الصلاة المباشر (شاشة كاملة)",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "تشغيل الأذان التلقائي في وقت كل صلاة"
+                description = "إظهار شاشة الأذان وتشغيل الصوت تلقائياً في وقت كل صلاة"
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 600, 250, 600)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
                 // Audio is played by AdhanPlayerService directly; keep channel silent to avoid double sound
                 setSound(null, null)
+            }
+            val wakeChannel = NotificationChannel(
+                CHANNEL_WAKE_PROMPT,
+                "نداء مين صاحي وتذكير الصلاة الفوري",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "واجهة فورية عند إرسال تذكير صلاة أو سؤال أنت صاحي؟"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
             }
             val sohbaChannel = NotificationChannel(
                 CHANNEL_SOHBA,
@@ -62,6 +101,7 @@ object ReminderNotifier {
             }
             manager.createNotificationChannel(prayerChannel)
             manager.createNotificationChannel(adhanChannel)
+            manager.createNotificationChannel(wakeChannel)
             manager.createNotificationChannel(sohbaChannel)
         }
     }
@@ -96,10 +136,82 @@ object ReminderNotifier {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(
-                if (channelId == CHANNEL_PRAYER || channelId == CHANNEL_ADHAN) NotificationCompat.PRIORITY_HIGH
+                if (channelId == CHANNEL_PRAYER || channelId == CHANNEL_ADHAN || channelId == CHANNEL_WAKE_PROMPT)
+                    NotificationCompat.PRIORITY_HIGH
                 else NotificationCompat.PRIORITY_DEFAULT
             )
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentPending)
+            .setAutoCancel(true)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
+        }
+    }
+
+    /**
+     * Posts a high-priority full-screen intent notification AND wakes the screen to show
+     * WakePromptActivity over lockscreen or other apps.
+     */
+    fun showWakePromptOverlay(
+        context: Context,
+        notificationId: Int,
+        mode: String,
+        docId: String,
+        senderName: String,
+        prayerLabel: String,
+        title: String,
+        message: String
+    ) {
+        ensureChannels(context)
+        val overlayIntent = WakePromptActivity.createIntent(
+            context = context,
+            mode = mode,
+            docId = docId,
+            senderName = senderName,
+            prayerLabel = prayerLabel,
+            message = message
+        )
+        val fullScreenPending = PendingIntent.getActivity(
+            context,
+            notificationId,
+            overlayIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Try waking screen directly
+        runCatching {
+            val pm = context.getSystemService(PowerManager::class.java)
+            @Suppress("DEPRECATION")
+            val wl = pm?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "sohba:wake_prompt_wl"
+            )
+            wl?.acquire(5_000L)
+        }
+
+        // Launch full-screen prompt immediately when allowed
+        runCatching { context.startActivity(overlayIntent) }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_WAKE_PROMPT)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setFullScreenIntent(fullScreenPending, true)
+            .setContentIntent(fullScreenPending)
             .setAutoCancel(true)
             .build()
 
@@ -121,6 +233,7 @@ object ReminderNotifier {
             putExtra("body", body)
             putExtra("id", requestCode)
             putExtra("isAdhanTime", false)
+            putExtra("isHalfHourDhikr", false)
         }
         val pending = PendingIntent.getBroadcast(
             context,
@@ -129,19 +242,29 @@ object ReminderNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         runCatching {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }
+        }.onFailure {
+            runCatching {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }
         }
     }
 
     /**
      * Schedules an exact alarm clock wakeup at the exact prayer time to trigger AdhanPlayerService
-     * even when the phone is locked or in Doze mode.
+     * + AdhanOverlayActivity even when the phone is locked, in Doze mode, or using another app.
      */
     fun scheduleExactAdhanAlarm(
         context: Context,
         requestCode: Int,
         triggerAtMillis: Long,
         prayerLabel: String,
+        prayerTimeText: String = "",
+        muadhinName: String = "أذان الحرم المكي",
         adhanUrl: String,
         fallbackUrl: String
     ) {
@@ -149,6 +272,8 @@ object ReminderNotifier {
         val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
             putExtra("isAdhanTime", true)
             putExtra("prayerLabel", prayerLabel)
+            putExtra("prayerTimeText", prayerTimeText)
+            putExtra("muadhinName", muadhinName)
             putExtra("adhanUrl", adhanUrl)
             putExtra("fallbackUrl", fallbackUrl)
             putExtra("id", requestCode)
@@ -159,7 +284,7 @@ object ReminderNotifier {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val showIntent = Intent(context, MainActivity::class.java)
+        val showIntent = AdhanOverlayActivity.createIntent(context, prayerLabel, prayerTimeText, muadhinName)
         val showPending = PendingIntent.getActivity(
             context,
             requestCode + 500,
@@ -171,30 +296,100 @@ object ReminderNotifier {
             alarmManager.setAlarmClock(info, pending)
         }.onFailure {
             runCatching {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }.onFailure {
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+                }
             }
         }
+    }
+
+    /**
+     * Schedules a self-rescheduling 30-minute rotating Salawat & Dhikr reminder.
+     */
+    fun scheduleHalfHourDhikr(context: Context, stepIndex: Int = 0) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val nextTrigger = System.currentTimeMillis() + 30L * 60_000L
+        val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
+            putExtra("isHalfHourDhikr", true)
+            putExtra("dhikrIndex", stepIndex)
+            putExtra("id", REQ_HALF_HOUR_DHIKR)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            REQ_HALF_HOUR_DHIKR,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextTrigger, pending)
+        }
+    }
+
+    fun cancelHalfHourDhikr(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, PrayerReminderReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            REQ_HALF_HOUR_DHIKR,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching { alarmManager.cancel(pending) }
     }
 }
 
 class PrayerReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val isAdhanTime = intent.getBooleanExtra("isAdhanTime", false)
+        val isHalfHourDhikr = intent.getBooleanExtra("isHalfHourDhikr", false)
+
         if (isAdhanTime) {
             val prayerLabel = intent.getStringExtra("prayerLabel") ?: "الصلاة"
+            val prayerTimeText = intent.getStringExtra("prayerTimeText").orEmpty()
+            val muadhinName = intent.getStringExtra("muadhinName") ?: "أذان الحرم المكي"
             val adhanUrl = intent.getStringExtra("adhanUrl") ?: "https://cdn.aladhan.com/audio/adhans/a1.mp3"
             val fallbackUrl = intent.getStringExtra("fallbackUrl") ?: "https://cdn.aladhan.com/audio/adhans/a2.mp3"
-            AdhanPlayerService.start(context, prayerLabel, adhanUrl, fallbackUrl)
-            // Also show visible notification summary
-            ReminderNotifier.showNotification(
-                context,
-                ReminderNotifier.CHANNEL_PRAYER,
-                intent.getIntExtra("id", 5001),
-                "حان الآن أذان $prayerLabel",
-                "حيَّ على الصلاة • حيَّ على الفلاح 🤍"
+
+            // Wake screen right away before starting foreground service
+            runCatching {
+                val pm = context.getSystemService(PowerManager::class.java)
+                @Suppress("DEPRECATION")
+                val wl = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "sohba:adhan_rx_wl"
+                )
+                wl?.acquire(10_000L)
+            }
+
+            AdhanPlayerService.start(
+                context = context,
+                prayerLabel = prayerLabel,
+                prayerTimeText = prayerTimeText,
+                muadhinName = muadhinName,
+                adhanUrl = adhanUrl,
+                fallbackUrl = fallbackUrl
             )
             return
         }
+
+        if (isHalfHourDhikr) {
+            val idx = intent.getIntExtra("dhikrIndex", 0)
+            val phrases = ReminderNotifier.HALF_HOUR_SALAWAT_AND_ADHKAR
+            val phrase = phrases[idx % phrases.size]
+            ReminderNotifier.showNotification(
+                context,
+                ReminderNotifier.CHANNEL_PRAYER,
+                ReminderNotifier.REQ_HALF_HOUR_DHIKR,
+                "صلِّ على النبي ﷺ واذكر الله",
+                phrase
+            )
+            // Chain the next 30-minute reminder automatically
+            ReminderNotifier.scheduleHalfHourDhikr(context, (idx + 1) % phrases.size)
+            return
+        }
+
         val title = intent.getStringExtra("title") ?: "تذكير بالصلاة"
         val body = intent.getStringExtra("body") ?: "حان وقت الصلاة — حيَّ على الفلاح"
         val id = intent.getIntExtra("id", 1001)

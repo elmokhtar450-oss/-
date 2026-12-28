@@ -230,13 +230,98 @@ class SohbaRepository(
         dao.insertAuditLog(
             AuditLogEntity(
                 roleLabel = roleLabel,
-                action = "إنشاء مسابقة جديدة",
+                action = "إنشاء مسابقة",
                 details = "$title • جائزة $rewardXp نقطة"
             )
         )
     }
 
+    suspend fun createQuizWithQuestions(
+        title: String,
+        category: String,
+        rewardXp: Int,
+        seconds: Int,
+        questions: List<QuizQuestionEntity>,
+        roleLabel: String
+    ) {
+        val quizId = dao.insertQuiz(
+            QuizEntity(
+                title = title.trim(),
+                categoryLabel = category.ifBlank { "مسابقة دينية" },
+                durationSecondsPerQuestion = seconds.coerceIn(10, 60),
+                rewardXp = rewardXp.coerceIn(20, 1000),
+                description = "مسابقة منشأة من لوحة الإدارة (${questions.size} أسئلة)"
+            )
+        ).toInt()
+        val mapped = questions.map { q ->
+            q.copy(
+                id = 0,
+                quizId = quizId,
+                questionText = q.questionText.trim(),
+                optionA = q.optionA.trim(),
+                optionB = q.optionB.trim(),
+                optionC = q.optionC.trim(),
+                optionD = q.optionD.trim(),
+                correctIndex = q.correctIndex.coerceIn(0, 3),
+                explanation = q.explanation.trim()
+            )
+        }
+        if (mapped.isNotEmpty()) {
+            dao.insertQuestions(mapped)
+        }
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = roleLabel,
+                action = "إنشاء مسابقة متعددة الأسئلة",
+                details = "$title • ${mapped.size} أسئلة • جائزة $rewardXp نقطة"
+            )
+        )
+    }
+
+    suspend fun addQuestionToQuiz(
+        quizId: Int,
+        questionText: String,
+        options: List<String>,
+        correctIndex: Int,
+        explanation: String,
+        roleLabel: String
+    ) {
+        dao.insertQuestions(
+            listOf(
+                QuizQuestionEntity(
+                    quizId = quizId,
+                    questionText = questionText.trim(),
+                    optionA = options.getOrElse(0) { "" }.trim(),
+                    optionB = options.getOrElse(1) { "" }.trim(),
+                    optionC = options.getOrElse(2) { "" }.trim(),
+                    optionD = options.getOrElse(3) { "" }.trim(),
+                    correctIndex = correctIndex.coerceIn(0, 3),
+                    explanation = explanation.trim()
+                )
+            )
+        )
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = roleLabel,
+                action = "إضافة سؤال لمسابقة",
+                details = "مسابقة #$quizId • ${questionText.take(40)}"
+            )
+        )
+    }
+
+    suspend fun deleteQuizQuestion(questionId: Int, roleLabel: String) {
+        dao.deleteQuestionById(questionId)
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = roleLabel,
+                action = "حذف سؤال من مسابقة",
+                details = "سؤال #$questionId"
+            )
+        )
+    }
+
     suspend fun deleteQuiz(id: Int, roleLabel: String) {
+        dao.deleteQuestionsForQuiz(id)
         dao.deleteQuiz(id)
         dao.insertAuditLog(AuditLogEntity(roleLabel = roleLabel, action = "حذف مسابقة", details = "معرف #$id"))
     }

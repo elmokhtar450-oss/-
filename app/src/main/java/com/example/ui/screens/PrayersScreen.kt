@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.AlarmManager
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -72,8 +77,13 @@ fun PrayersScreen(
     val dailyAyahSource = configMap["daily_ayah_source"] ?: SeedData.dailyInspirations.first().source
 
     val hijri = remember { PrayerTimesCalculator.getHijriDate() }
-    val todayInspiration = remember(dailyAyahText, dailyAyahSource) {
-        DailyInspiration(1, "آية اليوم", dailyAyahText, dailyAyahSource)
+    val dailyBundle = remember { DailyContentBank.todayBundle() }
+    val todayInspiration = remember(dailyAyahText, dailyAyahSource, dailyBundle) {
+        if (configMap["daily_ayah_text"].isNullOrBlank()) {
+            DailyInspiration(1, "آية اليوم", dailyBundle.verse.textAr, dailyBundle.verse.sourceAr)
+        } else {
+            DailyInspiration(1, "آية اليوم", dailyAyahText, dailyAyahSource)
+        }
     }
     var showDailyCard by remember { mutableStateOf(false) }
     var showCertificate by remember { mutableStateOf(false) }
@@ -378,6 +388,104 @@ fun PrayersScreen(
             }
         }
 
+        // Adhan Full-Screen Test & Permissions Control Card
+        item(key = "adhan_diagnostics_card") {
+            val canExactAlarm = remember(context) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+                } else true
+            }
+            val ignoringBattery = remember(context) {
+                context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+            }
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Mosque, contentDescription = null, tint = MosqueEmerald)
+                            Column {
+                                Text("الأذان التلقائي بملء الشاشة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                Text("يظهر فوق القفل وأي تطبيق عند دخول الوقت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { vm.testFullScreenAdhan() },
+                            colors = ButtonDefaults.buttonColors(containerColor = MosqueEmerald, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("test_fullscreen_adhan_btn")
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("اختبر شاشة الأذان", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                data = Uri.parse("package:${context.packageName}")
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) { Text("إذن المنبه", maxLines = 1) }
+                        }
+                    }
+                    if (!ignoringBattery) {
+                        FilledTonalButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("استثناء من موفّر البطارية لضمان الأذان", maxLines = 1)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "صلِّ على النبي وذكر كل ٣٠ دقيقة",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = prefs.halfHourDhikrEnabled,
+                            onCheckedChange = { vm.setHalfHourDhikrEnabled(it) }
+                        )
+                    }
+                }
+            }
+        }
+
         // Audio status banner when playing adhan preview
         item {
             AnimatedVisibility(visible = audioState.statusNote != null && (audioState.activeKey?.startsWith("adhan_") == true)) {
@@ -659,47 +767,115 @@ fun PrayersScreen(
             }
         }
 
-        // Daily Inspiration Shareable Card
-        item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showDailyCard = true }
-                    .testTag("daily_card_preview")
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    SohbaDrawableImage(
-                        resId = R.drawable.img_daily_card_bg,
-                        contentDescription = "",
-                        modifier = Modifier.matchParentSize()
-                    )
-                    Box(modifier = Modifier.matchParentSize().background(Color(0xB8F9F4E8)))
-                    Column(modifier = Modifier.padding(20.dp)) {
+        // Daily Inspiration Shareable Card + 4-in-1 Rotating Bundle (آية • دعاء • حديث • اسم من أسماء الله الحسنى)
+        item(key = "daily_4in1_card") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 1) آية اليوم
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showDailyCard = true }
+                        .testTag("daily_card_preview")
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        SohbaDrawableImage(
+                            resId = R.drawable.img_daily_card_bg,
+                            contentDescription = "",
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Box(modifier = Modifier.matchParentSize().background(Color(0xB8F9F4E8)))
+                        Column(modifier = Modifier.padding(20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PillTag(text = todayInspiration.typeLabel, icon = Icons.Rounded.AutoAwesome, containerColor = Color(0xFF0A4E3E), contentColor = Color(0xFFFCE6B5))
+                                Icon(Icons.Rounded.Share, contentDescription = "مشاركة البطاقة", tint = Color(0xFF0A4E3E))
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = todayInspiration.text,
+                                fontFamily = AmiriFontFamily,
+                                fontSize = 24.sp,
+                                lineHeight = 40.sp,
+                                color = Color(0xFF103227),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "${todayInspiration.source} • تتغير يومياً تلقائياً",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF34564A)
+                            )
+                        }
+                    }
+                }
+
+                // 2) دعاء اليوم
+                DailySubContentCard(
+                    badge = "دعاء اليوم",
+                    icon = Icons.Rounded.VolunteerActivism,
+                    text = dailyBundle.dua.textAr,
+                    source = dailyBundle.dua.sourceAr,
+                    accent = Color(0xFF0E6850),
+                    onShare = { com.example.util.ShareHelper.shareText(context, "دعاء اليوم", dailyBundle.dua.textAr) }
+                )
+
+                // 3) حديث اليوم
+                DailySubContentCard(
+                    badge = "حديث اليوم",
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    text = dailyBundle.hadith.textAr,
+                    source = dailyBundle.hadith.sourceAr,
+                    accent = Color(0xFF8A6218),
+                    onShare = { com.example.util.ShareHelper.shareText(context, "حديث اليوم", "${dailyBundle.hadith.textAr}\n(${dailyBundle.hadith.sourceAr})") }
+                )
+
+                // 4) اسم من أسماء الله الحسنى وتفسيره
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PillTag(text = todayInspiration.typeLabel, icon = Icons.Rounded.AutoAwesome, containerColor = Color(0xFF0A4E3E), contentColor = Color(0xFFFCE6B5))
-                            Icon(Icons.Rounded.Share, contentDescription = "مشاركة البطاقة", tint = Color(0xFF0A4E3E))
+                            PillTag(
+                                text = "اسم اليوم من أسماء الله الحسنى",
+                                icon = Icons.Rounded.Flare,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                            IconButton(onClick = {
+                                com.example.util.ShareHelper.shareText(
+                                    context,
+                                    "اسم من أسماء الله الحسنى",
+                                    "﴿${dailyBundle.allahName.nameAr}﴾\n${dailyBundle.allahName.meaningAr}"
+                                )
+                            }) {
+                                Icon(Icons.Rounded.Share, contentDescription = "مشاركة اسم اليوم", tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
-                        Spacer(Modifier.height(14.dp))
                         Text(
-                            text = todayInspiration.text,
-                            fontFamily = AmiriFontFamily,
-                            fontSize = 24.sp,
-                            lineHeight = 40.sp,
-                            color = Color(0xFF103227),
-                            fontWeight = FontWeight.Bold
+                            text = dailyBundle.allahName.nameAr,
+                            fontFamily = ArefRuqaaFontFamily,
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "${todayInspiration.source} • اضغط لفتح البطاقة والمشاركة",
+                            text = dailyBundle.allahName.meaningAr,
                             fontFamily = TajawalFontFamily,
-                            fontSize = 12.5.sp,
-                            color = Color(0xFF34564A)
+                            fontSize = 14.5.sp,
+                            lineHeight = 24.sp,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -898,3 +1074,52 @@ private fun WeeklyPrayerChartCard(history: List<PrayerLogEntity>) {
         }
     }
 }
+
+@Composable
+private fun DailySubContentCard(
+    badge: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    source: String,
+    accent: Color,
+    onShare: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PillTag(
+                    text = badge,
+                    icon = icon,
+                    containerColor = accent.copy(alpha = 0.14f),
+                    contentColor = accent
+                )
+                IconButton(onClick = onShare) {
+                    Icon(Icons.Rounded.Share, contentDescription = "مشاركة $badge", tint = accent)
+                }
+            }
+            Text(
+                text = text,
+                fontFamily = AmiriFontFamily,
+                fontSize = 20.sp,
+                lineHeight = 34.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = source,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+

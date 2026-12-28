@@ -30,7 +30,7 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasOnly([
           'userId', 'displayName', 'fullPhone', 'email', 'country', 'governorate',
-          'useGps', 'xp', 'streakDays', 'activeAccount', 'profileCompleted',
+          'useGps', 'xp', 'streakDays', 'activeAccount', 'profileCompleted', 'gender',
           'createdAt', 'updatedAt'
         ])
         && data.userId == userId
@@ -44,6 +44,7 @@ service cloud.firestore {
         && (!('streakDays' in data) || (data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 100000))
         && data.activeAccount is bool
         && data.profileCompleted is bool
+        && (!('gender' in data) || data.gender in ['male', 'female'])
         && (!('createdAt' in data) || isValidTimestamp(data.createdAt))
         && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
@@ -53,7 +54,7 @@ service cloud.firestore {
           'userId', 'displayName', 'phonePrefix4', 'country', 'governorate',
           'xp', 'streakDays', 'activeAccount',
           'prayedFajr', 'prayedDhuhr', 'prayedAsr', 'prayedMaghrib', 'prayedIsha',
-          'lastPrayerDate', 'avatarIndex', 'updatedAt'
+          'lastPrayerDate', 'avatarIndex', 'gender', 'updatedAt'
         ])
         && data.userId == userId
         && isBoundedString(data.displayName, 1, 80)
@@ -71,6 +72,7 @@ service cloud.firestore {
         && (!('prayedIsha' in data) || data.prayedIsha is bool)
         && (!('lastPrayerDate' in data) || isBoundedString(data.lastPrayerDate, 0, 16))
         && (!('avatarIndex' in data) || (data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 20))
+        && (!('gender' in data) || data.gender in ['male', 'female'])
         && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }
 

@@ -143,6 +143,12 @@ interface SohbaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestions(questions: List<QuizQuestionEntity>)
 
+    @Query("DELETE FROM quiz_questions WHERE id = :questionId")
+    suspend fun deleteQuestionById(questionId: Int)
+
+    @Query("DELETE FROM quiz_questions WHERE quizId = :quizId")
+    suspend fun deleteQuestionsForQuiz(quizId: Int)
+
     @Query("SELECT * FROM quiz_attempts ORDER BY completedAt DESC LIMIT 20")
     fun observeQuizAttempts(): Flow<List<QuizAttemptEntity>>
 

@@ -32,6 +32,7 @@ import com.example.R
 import com.example.data.local.AdhkarItemEntity
 import com.example.data.local.SeedData
 import com.example.data.local.TasbihFormulaEntity
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.PillTag
 import com.example.ui.components.ProgressRing
@@ -45,7 +46,8 @@ import com.example.util.ShareHelper
 @Composable
 fun AdhkarScreen(
     vm: SohbaViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudVm: CloudSyncViewModel? = null
 ) {
     val adhkar by vm.adhkar.collectAsState()
     val formulas by vm.tasbihFormulas.collectAsState()
@@ -101,7 +103,8 @@ fun AdhkarScreen(
             0 -> DailyProgramScreen(
                 vm = vm,
                 onJumpToAdhkar = { mode = 1 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                cloudVm = cloudVm
             )
             1 -> AdhkarListSection(
                 items = adhkar.filter { it.categoryKey == selectedCategory },

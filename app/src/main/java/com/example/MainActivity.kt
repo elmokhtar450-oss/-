@@ -41,6 +41,7 @@ import com.example.data.cloud.CloudWakeupPing
 import com.example.data.local.SohbaDatabase
 import com.example.data.model.PrayerStatus
 import com.example.notifications.ReminderNotifier
+import com.example.notifications.WakePromptActivity
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.MainTab
 import com.example.ui.SohbaViewModel
@@ -104,7 +105,8 @@ class MainActivity : ComponentActivity() {
                 if (granted) {
                     vm.scheduleAllPrePrayerReminders()
                     vm.scheduleThreeTimesDhikrReminders()
-                    vm.showToast("تم تفعيل الإشعارات والتذكيرات بنجاح 🤍")
+                    vm.setHalfHourDhikrEnabled(prefs.halfHourDhikrEnabled)
+                    vm.showToast("تم تفعيل الأذان والإشعارات والتذكيرات بنجاح 🤍")
                 } else {
                     vm.dismissNotifPrompt()
                     vm.showToast("يمكنك تفعيل الإشعارات لاحقاً من إعدادات الهاتف لتصلك التذكيرات")
@@ -179,35 +181,70 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Notify on newly arrived cross-device prayer reminders
+                            // Notify & show full-screen overlay on newly arrived cross-device prayer reminders
                             val notifiedIds = remember { mutableStateListOf<String>() }
                             LaunchedEffect(pendingReminders) {
                                 pendingReminders.forEach { rem ->
                                     if (rem.id.isNotBlank() && rem.id !in notifiedIds) {
                                         notifiedIds.add(rem.id)
-                                        ReminderNotifier.showNotification(
-                                            context,
-                                            ReminderNotifier.CHANNEL_PRAYER,
-                                            4000 + (rem.id.hashCode() and 0x7FFF),
-                                            "تذكير بصلاة ${rem.prayerLabel} من ${rem.senderName}",
-                                            rem.message
+                                        ReminderNotifier.showWakePromptOverlay(
+                                            context = context,
+                                            notificationId = 4000 + (rem.id.hashCode() and 0x7FFF),
+                                            mode = WakePromptActivity.MODE_PRAYER_REMINDER,
+                                            docId = rem.id,
+                                            senderName = rem.senderName,
+                                            prayerLabel = rem.prayerLabel,
+                                            title = "قوم يلا صلِّ ${rem.prayerLabel} في الصحبة • ${rem.senderName}",
+                                            message = rem.message
                                         )
                                     }
                                 }
                             }
 
-                            // Notify on newly arrived "Are you awake?" (مين صاحي؟) pings
+                            // Notify & show full-screen overlay on newly arrived "Are you awake?" (أنت صاحي؟) pings
                             val notifiedWakeupIds = remember { mutableStateListOf<String>() }
                             LaunchedEffect(pendingWakeupPings) {
                                 pendingWakeupPings.forEach { ping ->
                                     if (ping.id.isNotBlank() && ping.id !in notifiedWakeupIds) {
                                         notifiedWakeupIds.add(ping.id)
-                                        ReminderNotifier.showNotification(
-                                            context,
-                                            ReminderNotifier.CHANNEL_PRAYER,
-                                            5000 + (ping.id.hashCode() and 0x7FFF),
-                                            "مين صاحي؟ سؤال من ${ping.senderName}",
-                                            ping.message
+                                        ReminderNotifier.showWakePromptOverlay(
+                                            context = context,
+                                            notificationId = 5000 + (ping.id.hashCode() and 0x7FFF),
+                                            mode = WakePromptActivity.MODE_WAKE_PING,
+                                            docId = ping.id,
+                                            senderName = ping.senderName,
+                                            prayerLabel = "الفجر",
+                                            title = "أنت صاحي ولا لأ؟ • ${ping.senderName}",
+                                            message = ping.message
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Global broadcast alert when another member posts a Fajr wake-up request
+                            val globalWakeups by cloudVm.fajrWakeups.collectAsState()
+                            val notifiedGlobalWakeupIds = remember { mutableStateListOf<String>() }
+                            LaunchedEffect(globalWakeups) {
+                                val cutoffMs = System.currentTimeMillis() - 15L * 60_000L
+                                globalWakeups.forEach { entry ->
+                                    val entryMs = entry.createdAt?.toDate()?.time ?: 0L
+                                    if (
+                                        entry.id.isNotBlank() &&
+                                        entry.id !in notifiedGlobalWakeupIds &&
+                                        entry.userId != uid &&
+                                        entry.status == "waiting" &&
+                                        entryMs >= cutoffMs
+                                    ) {
+                                        notifiedGlobalWakeupIds.add(entry.id)
+                                        ReminderNotifier.showWakePromptOverlay(
+                                            context = context,
+                                            notificationId = 6500 + (entry.id.hashCode() and 0x7FFF),
+                                            mode = WakePromptActivity.MODE_WAKEUP_BROADCAST,
+                                            docId = entry.id,
+                                            senderName = entry.displayName,
+                                            prayerLabel = "الفجر",
+                                            title = "${entry.displayName} عايز يصحى للفجر ⏰",
+                                            message = entry.message.ifBlank { "صحّوني عشان صلاة الفجر جزاكم الله خيراً 🤍" }
                                         )
                                     }
                                 }
@@ -245,7 +282,7 @@ class MainActivity : ComponentActivity() {
                                         onDetectGps = { ctx, onDetected ->
                                             cloudVm.detectCountryAndGovernorate(ctx, onDetected)
                                         },
-                                        onSaveProfile = { name, phone, country, gov, useGps, avatar ->
+                                        onSaveProfile = { name, phone, country, gov, useGps, avatar, gender ->
                                             cloudVm.saveCompletedProfile(
                                                 displayName = name,
                                                 fullPhone = phone,
@@ -254,8 +291,10 @@ class MainActivity : ComponentActivity() {
                                                 useGps = useGps,
                                                 xp = prefs.totalXp,
                                                 streakDays = prefs.streakDays,
-                                                avatarIndex = avatar
+                                                avatarIndex = avatar,
+                                                gender = gender
                                             ) {
+                                                vm.setGender(gender)
                                                 vm.completeLogin(name, CloudConstants.extractFirstFourDigits(phone), prefs.cityId, avatar)
                                             }
                                         },
@@ -285,7 +324,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                     } else if (prefs.showWelcomeAfterLogin && (notifGranted || prefs.notifPromptDismissed)) {
                                         WelcomeGroupDialog(
-                                            userName = userProfile?.displayName?.ifBlank { prefs.userName } ?: prefs.userName,
+                                            userName = if (userProfile?.gender == "female") "أختنا الكريمة" else (userProfile?.displayName?.ifBlank { prefs.userName } ?: prefs.userName),
                                             welcomeTitle = mergedConfig["welcome_title"] ?: "أهلاً بك في الصحبة الصالحة 🤍",
                                             welcomeMessage = mergedConfig["welcome_message"]
                                                 ?: "نورت عائلة الصحبة الصالحة! انضم الآن إلى جروب واتساب الرسمي لتذكير بعضنا بالصلاة والورد اليومي.",
@@ -651,7 +690,7 @@ private fun SohbaRootApp(
                                 when (tab) {
                                     MainTab.PRAYERS -> PrayersScreen(vm, contentMod)
                                     MainTab.QURAN -> QuranScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
-                                    MainTab.ADHKAR -> AdhkarScreen(vm, contentMod)
+                                    MainTab.ADHKAR -> AdhkarScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                     MainTab.SOHBA -> SohbaScreen(vm = vm, cloudVm = cloudVm, modifier = contentMod)
                                     MainTab.PROFILE -> ProfileScreen(vm, contentMod)
                                 }

@@ -217,30 +217,13 @@ fun LoginScreen(
         var errorMsg by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showAdminDialog = false },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.AdminPanelSettings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text("دخول لوحة المشرفين", fontWeight = FontWeight.Bold)
-                }
-            },
+            title = { Text("تسجيل الدخول", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "أدخل اسم المشرف وكلمة المرور الخاصة بالإدارة للدخول المباشر إلى لوحة التحكم.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = adminName,
                         onValueChange = { adminName = it; errorMsg = null },
-                        label = { Text("اسم المشرف") },
+                        label = { Text("الاسم (اختياري)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("admin_login_name_input")
                     )
@@ -260,13 +243,13 @@ fun LoginScreen(
                 Button(
                     onClick = {
                         when {
-                            adminName.isBlank() -> errorMsg = "يرجى إدخال اسم المشرف"
+                            password.isBlank() -> errorMsg = "يرجى إدخال كلمة المرور"
                             onAdminVerify(adminName, password) -> showAdminDialog = false
                             else -> errorMsg = "كلمة المرور غير صحيحة"
                         }
                     },
                     modifier = Modifier.testTag("admin_login_submit_button")
-                ) { Text("دخول اللوحة") }
+                ) { Text("دخول") }
             },
             dismissButton = {
                 TextButton(onClick = { showAdminDialog = false }) { Text("إلغاء") }
@@ -281,18 +264,20 @@ fun CompleteProfileScreen(
     initialName: String,
     isSaving: Boolean,
     onDetectGps: (Context, (String, String) -> Unit) -> Unit,
-    onSaveProfile: (name: String, phone: String, country: String, governorate: String, useGps: Boolean, avatarIndex: Int) -> Unit,
+    onSaveProfile: (name: String, phone: String, country: String, governorate: String, useGps: Boolean, avatarIndex: Int, gender: String) -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(initialName.takeIf { it != "المستخدم الصالح" }.orEmpty()) }
     var phone by remember { mutableStateOf("") }
+    var gender by remember { mutableStateOf("") } // Mandatory: must choose "male" or "female"
     var selectedCountry by remember { mutableStateOf("مصر") }
     var selectedGov by remember { mutableStateOf("القاهرة") }
     var useGps by remember { mutableStateOf(false) }
     var selectedAvatar by remember { mutableIntStateOf(0) }
     var nameError by remember { mutableStateOf(false) }
     var phoneError by remember { mutableStateOf(false) }
+    var genderError by remember { mutableStateOf(false) }
 
     val governorates = remember(selectedCountry) {
         CloudConstants.COUNTRIES_AND_GOVERNORATES[selectedCountry] ?: listOf("المدينة الرئيسية")
@@ -393,13 +378,121 @@ fun CompleteProfileScreen(
                         }
                     }
 
+                    // Mandatory Gender Selection
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "هل أنت ذكر أم أنثى؟ (إلزامي)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val maleSelected = gender == "male"
+                            val femaleSelected = gender == "female"
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (maleSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor = if (maleSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = if (maleSelected) 2.dp else 1.dp,
+                                    color = if (genderError && gender.isBlank()) MaterialTheme.colorScheme.error
+                                    else if (maleSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { gender = "male"; genderError = false }
+                                    .testTag("gender_male_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Rounded.Male, contentDescription = "ذكر", modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("ذكر", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (femaleSelected) MosqueEmerald else MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor = if (femaleSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = if (femaleSelected) 2.dp else 1.dp,
+                                    color = if (genderError && gender.isBlank()) MaterialTheme.colorScheme.error
+                                    else if (femaleSelected) MosqueEmerald
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 54.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { gender = "female"; genderError = false }
+                                    .testTag("gender_female_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Rounded.Female, contentDescription = "أنثى", modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("أنثى", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                        if (genderError) {
+                            Text(
+                                "يرجى اختيار ذكر أو أنثى للمتابعة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (gender == "female") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MosqueEmerald.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MosqueEmerald.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.VerifiedUser,
+                                        contentDescription = "خصوصية محمية",
+                                        tint = MosqueEmerald,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        "خصوصيتك محمية بالكامل: لن يظهر اسمك نهائياً في الصحبة أو الترتيب أو الإشعارات أو الختمة أو نداء الفجر — سيظهر فقط أول ٤ أرقام من رقمك ($maskedPreview).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it; nameError = false },
-                        label = { Text("الاسم الكامل أو اللقب") },
+                        label = { Text(if (gender == "female") "الاسم (سري ولا يظهر في الصحبة أبداً)" else "الاسم الكامل أو اللقب") },
                         leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                         isError = nameError,
-                        supportingText = { if (nameError) Text("يرجى إدخال اسمك") },
+                        supportingText = {
+                            if (nameError) Text("يرجى إدخال اسمك")
+                            else if (gender == "female") Text("يُحفظ بخصوصية تامة ولا يظهر لأي عضو في الصحبة")
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("profile_name_input")
@@ -419,6 +512,7 @@ fun CompleteProfileScreen(
                         supportingText = {
                             Text(
                                 if (phoneError) "يرجى إدخال رقم هاتف صحيح (٤ أرقام على الأقل)"
+                                else if (gender == "female") "سيظهر في الصحبة أول ٤ أرقام فقط بدون الاسم: ${CloudConstants.extractFirstFourDigits(phone).ifEmpty { "••••" }}"
                                 else "سيظهر للصحبة أول ٤ أرقام فقط: $maskedPreview"
                             )
                         },
@@ -500,16 +594,18 @@ fun CompleteProfileScreen(
                     Button(
                         onClick = {
                             val digitsCount = phone.count { it.isDigit() }
+                            genderError = gender != "male" && gender != "female"
                             nameError = name.trim().isBlank()
                             phoneError = digitsCount < 4
-                            if (!nameError && !phoneError) {
+                            if (!genderError && !nameError && !phoneError) {
                                 onSaveProfile(
                                     name.trim(),
                                     phone.trim(),
                                     selectedCountry,
                                     selectedGov,
                                     useGps,
-                                    selectedAvatar
+                                    selectedAvatar,
+                                    gender
                                 )
                             }
                         },

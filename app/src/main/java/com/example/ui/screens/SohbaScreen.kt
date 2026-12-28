@@ -201,7 +201,7 @@ fun SohbaScreen(
                 Column {
                     Text("تذكير بالصلاة", fontWeight = FontWeight.ExtraBold)
                     Text(
-                        "${member.displayName} • ${member.maskedPhoneDisplay()}",
+                        "${member.publicDisplayLabel()} • ${member.maskedPhoneDisplay()}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -290,7 +290,7 @@ private fun WorldwideSohbaDirectoryTab(
         val q = searchQuery.trim()
         if (q.isEmpty()) members
         else members.filter {
-            it.displayName.contains(q, ignoreCase = true) ||
+            (it.gender != "female" && it.displayName.contains(q, ignoreCase = true)) ||
                 it.phonePrefix4.contains(q) ||
                 it.country.contains(q, ignoreCase = true) ||
                 it.governorate.contains(q, ignoreCase = true)
@@ -485,11 +485,12 @@ private fun WorldwideSohbaDirectoryTab(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        AvatarBadge(index = m.avatarIndex, name = m.displayName, size = 38.dp)
+                        val safeLabel = m.publicDisplayLabel()
+                        AvatarBadge(index = m.avatarIndex, name = safeLabel, size = 38.dp)
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1.25f)) {
                             Text(
-                                text = if (isMe) "${m.displayName} (أنت)" else m.displayName,
+                                text = if (isMe) "$safeLabel (أنت)" else safeLabel,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -856,11 +857,12 @@ private fun GlobalLeaderboardTabContent(
                         Text("${index + 1}", fontWeight = FontWeight.Bold, color = medalColor)
                     }
                     Spacer(Modifier.width(12.dp))
-                    AvatarBadge(index = r.avatarIndex, name = r.displayName, size = 40.dp)
+                    val safeRankLabel = r.publicDisplayLabel()
+                    AvatarBadge(index = r.avatarIndex, name = safeRankLabel, size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            if (isMe) "${r.displayName} (أنت)" else r.displayName,
+                            if (isMe) "$safeRankLabel (أنت)" else safeRankLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )

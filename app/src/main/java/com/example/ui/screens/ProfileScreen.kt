@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -12,14 +15,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.*
@@ -120,25 +125,14 @@ fun ProfileScreen(
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
                         )
                         Spacer(Modifier.height(12.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showCertificate = true },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("شهادتي")
-                            }
-                            Button(
-                                onClick = { showAdminLoginDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE7BE6A), contentColor = Color(0xFF2B1C00)),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_admin_button")
-                            ) {
-                                Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("دخول المشرف")
-                            }
+                        OutlinedButton(
+                            onClick = { showCertificate = true },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("شهادتي")
                         }
                     }
                 }
@@ -218,6 +212,9 @@ fun ProfileScreen(
                         }
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SwitchRow("تذكير بالصلاة على النبي وذكر كل ٣٠ دقيقة", prefs.halfHourDhikrEnabled) {
+                        vm.setHalfHourDhikrEnabled(it)
+                    }
                     SwitchRow("تذكير بأذكار الصباح والمساء", prefs.adhkarRemindersEnabled) {
                         vm.setNotificationPrefs(prefs.prayerNotificationsEnabled, it, prefs.fastingRemindersEnabled)
                     }
@@ -317,9 +314,41 @@ fun ProfileScreen(
                 }
             }
         }
+        // Discreet small logo at the very bottom (NO visible admin text)
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { showAdminLoginDialog = true }
+                        .testTag("profile_bottom_logo_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_app_icon_fg),
+                        contentDescription = "الصحبة الصالحة",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                CircleShape
+                            )
+                    )
+                }
+            }
+        }
     }
 
-    // Unified Admin Login Gate Dialog
+    // Discreet Access Dialog (no hint of multiple panels or roles)
     if (showAdminLoginDialog) {
         var adminName by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
@@ -328,27 +357,21 @@ fun ProfileScreen(
 
         AlertDialog(
             onDismissRequest = { showAdminLoginDialog = false },
-            icon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-            title = { Text("دخول لوحة تحكم المشرفين", fontWeight = FontWeight.ExtraBold) },
+            title = { Text("تسجيل الدخول", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "أدخل أي اسم للمشرف مع كلمة المرور الموحدة الخاصة بالإدارة.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = adminName,
                         onValueChange = { adminName = it; errorMsg = null },
-                        label = { Text("اسم المشرف") },
-                        leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+                        label = { Text("الاسم (اختياري)") },
+                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("admin_name_input")
                     )
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; errorMsg = null },
-                        label = { Text("كلمة المرور الموحدة") },
+                        label = { Text("كلمة المرور") },
                         leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                         trailingIcon = {
                             IconButton(onClick = { showPass = !showPass }) {
@@ -367,13 +390,13 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         when {
-                            adminName.trim().isBlank() -> errorMsg = "يرجى كتابة اسم المشرف"
+                            password.isBlank() -> errorMsg = "يرجى إدخال كلمة المرور"
                             vm.verifyAndOpenAdmin(adminName, password) -> showAdminLoginDialog = false
                             else -> errorMsg = "كلمة المرور غير صحيحة"
                         }
                     },
                     modifier = Modifier.testTag("admin_login_submit")
-                ) { Text("دخول الإدارة") }
+                ) { Text("دخول") }
             },
             dismissButton = {
                 TextButton(onClick = { showAdminLoginDialog = false }) { Text("إلغاء") }

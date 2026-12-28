@@ -91,14 +91,22 @@ class CloudRepository(private val db: FirebaseFirestore) {
         xp: Int,
         streakDays: Int,
         avatarIndex: Int,
+        gender: String = "male",
         existingActiveAccount: Boolean = true,
         isNewProfile: Boolean = false
     ): Result<Unit> {
+        val safeGender = if (gender == "female") "female" else "male"
         val cleanName = displayName.trim().take(80).ifEmpty { "عضو الصحبة" }
         val cleanPhone = fullPhone.trim().take(24)
         val prefix4 = CloudConstants.extractFirstFourDigits(cleanPhone)
         val cleanCountry = country.trim().take(60)
         val cleanGov = governorate.trim().take(60)
+        // Strict privacy rule: female users' real name MUST NEVER appear in public sohba_directory!
+        val publicDirectoryName = if (safeGender == "female") {
+            if (prefix4.isNotEmpty()) prefix4 else "••••"
+        } else {
+            cleanName
+        }
 
         return try {
             val batch = db.batch()
@@ -115,6 +123,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
                 "streakDays" to streakDays.coerceAtLeast(0),
                 "activeAccount" to existingActiveAccount,
                 "profileCompleted" to true,
+                "gender" to safeGender,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (isNewProfile) {
@@ -125,7 +134,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
             val dirRef = db.document("sohba_directory/$uid")
             val dirMap = mutableMapOf<String, Any>(
                 "userId" to uid,
-                "displayName" to cleanName,
+                "displayName" to publicDirectoryName,
                 "phonePrefix4" to prefix4,
                 "country" to cleanCountry,
                 "governorate" to cleanGov,
@@ -133,6 +142,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
                 "streakDays" to streakDays.coerceAtLeast(0),
                 "activeAccount" to existingActiveAccount,
                 "avatarIndex" to avatarIndex.coerceIn(0, 20),
+                "gender" to safeGender,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             batch.set(dirRef, dirMap, SetOptions.merge())

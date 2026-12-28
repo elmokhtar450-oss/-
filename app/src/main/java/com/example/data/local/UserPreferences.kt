@@ -54,7 +54,9 @@ data class UserPrefsState(
     val fajrCheckinStatus: String = "",
     val wirdStartSurah: Int = 1,
     val wirdPagesCount: Int = 2,
-    val wirdCompletedDate: String = ""
+    val wirdCompletedDate: String = "",
+    val gender: String = "", // "male" or "female"
+    val halfHourDhikrEnabled: Boolean = true
 )
 
 class UserPreferences(private val context: Context) {
@@ -99,6 +101,8 @@ class UserPreferences(private val context: Context) {
         val WIRD_START_SURAH = intPreferencesKey("wird_start_surah")
         val WIRD_PAGES_COUNT = intPreferencesKey("wird_pages_count")
         val WIRD_COMPLETED_DATE = stringPreferencesKey("wird_completed_date")
+        val GENDER = stringPreferencesKey("user_gender")
+        val HALF_HOUR_DHIKR = booleanPreferencesKey("half_hour_dhikr_enabled")
     }
 
     val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
@@ -143,7 +147,9 @@ class UserPreferences(private val context: Context) {
             fajrCheckinStatus = p[Keys.FAJR_CHECKIN_STATUS] ?: "",
             wirdStartSurah = p[Keys.WIRD_START_SURAH] ?: 1,
             wirdPagesCount = p[Keys.WIRD_PAGES_COUNT] ?: 2,
-            wirdCompletedDate = p[Keys.WIRD_COMPLETED_DATE] ?: ""
+            wirdCompletedDate = p[Keys.WIRD_COMPLETED_DATE] ?: "",
+            gender = p[Keys.GENDER] ?: "",
+            halfHourDhikrEnabled = p[Keys.HALF_HOUR_DHIKR] ?: true
         )
     }
 
@@ -190,6 +196,18 @@ class UserPreferences(private val context: Context) {
     suspend fun setWirdCompletedDate(dateKey: String) {
         context.dataStore.edit { p ->
             p[Keys.WIRD_COMPLETED_DATE] = dateKey
+        }
+    }
+
+    suspend fun setGender(gender: String) {
+        context.dataStore.edit { p ->
+            p[Keys.GENDER] = if (gender == "female") "female" else "male"
+        }
+    }
+
+    suspend fun setHalfHourDhikrEnabled(enabled: Boolean) {
+        context.dataStore.edit { p ->
+            p[Keys.HALF_HOUR_DHIKR] = enabled
         }
     }
 

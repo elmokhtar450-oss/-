@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.model.PrayerType
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.MainTab
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.PillTag
@@ -71,7 +72,8 @@ val dailyProgramTabs = listOf(
 fun DailyProgramScreen(
     vm: SohbaViewModel,
     onJumpToAdhkar: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudVm: CloudSyncViewModel? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -726,18 +728,40 @@ fun DailyProgramScreen(
                 // 15: Who wants us to wake them up for Fajr?
                 14 -> {
                     item(key = "wakeup_signup_form") {
-                        var personName by remember { mutableStateOf(if (prefs.userName == "المستخدم الصالح") "" else prefs.userName) }
+                        val isFemale = prefs.gender == "female"
+                        var personName by remember {
+                            mutableStateOf(
+                                if (isFemale) ""
+                                else if (prefs.userName == "المستخدم الصالح") ""
+                                else prefs.userName
+                            )
+                        }
                         var mins by remember { mutableIntStateOf(30) }
                         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("عايزنا نصحيك لصلاة الفجر؟", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                OutlinedTextField(
-                                    value = personName,
-                                    onValueChange = { personName = it },
-                                    label = { Text("اكتب اسمك") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("fajr_signup_name_input")
-                                )
+                                if (isFemale) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MosqueEmerald.copy(alpha = 0.12f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            "سيُرسل الطلب لجميع الصحبة بأول ٤ أرقام من رقمك فقط دون إظهار اسمك نهائياً 🤍",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MosqueEmerald,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = personName,
+                                        onValueChange = { personName = it },
+                                        label = { Text("اكتب اسمك") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("fajr_signup_name_input")
+                                    )
+                                }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(listOf(10, 15, 20, 30, 45, 60), key = { "wmin_$it" }) { m ->
                                         FilterChip(
@@ -751,6 +775,10 @@ fun DailyProgramScreen(
                                 Button(
                                     onClick = {
                                         vm.addFajrWakeupRequest(personName, mins)
+                                        cloudVm?.postFajrWakeupGlobal(
+                                            message = "محتاج صحبة الخير تصحيني قبل أذان الفجر بـ $mins دقيقة 🤍",
+                                            status = "waiting"
+                                        )
                                         personName = ""
                                     },
                                     shape = RoundedCornerShape(16.dp),
@@ -758,7 +786,7 @@ fun DailyProgramScreen(
                                 ) {
                                     Icon(Icons.Rounded.AlarmAdd, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("سجّلني واضبط منبه الفجر")
+                                    Text("سجّلني وأبلغ الصحبة واضبط المنبه")
                                 }
                             }
                         }

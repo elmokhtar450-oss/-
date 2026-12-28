@@ -21,9 +21,13 @@ data class CloudUserProfile(
     val streakDays: Int = 0,
     val activeAccount: Boolean = true,
     val profileCompleted: Boolean = false,
+    val gender: String = "male", // "male" or "female"
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun publicDisplayLabel(): String =
+        CloudConstants.publicLabelFor(gender, displayName, fullPhone)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -44,12 +48,20 @@ data class CloudSohbaMember(
     val prayedIsha: Boolean = false,
     val lastPrayerDate: String = "",
     val avatarIndex: Int = 0,
+    val gender: String = "male",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun maskedPhoneDisplay(): String {
         val digits = phonePrefix4.filter { it.isDigit() }.take(4)
-        return if (digits.isEmpty()) "•••••••" else "$digits•••••••"
+        return if (digits.isEmpty()) "••••" else "$digits••••"
     }
+
+    /**
+     * Strict female privacy guarantee: NEVER expose a female member's name anywhere
+     * in Sohba, leaderboard, wake-up alerts, reminders, or Khatmah! Only first 4 digits.
+     */
+    fun publicDisplayLabel(): String =
+        CloudConstants.publicLabelFor(gender, displayName, phonePrefix4)
 
     fun hasPrayedToday(prayerKey: String, todayKey: String): Boolean {
         if (lastPrayerDate != todayKey) return false
@@ -268,6 +280,15 @@ object CloudConstants {
 
     fun extractFirstFourDigits(rawPhone: String): String {
         return rawPhone.filter { it.isDigit() }.take(4)
+    }
+
+    fun publicLabelFor(gender: String, realName: String, phoneOrPrefix: String): String {
+        val prefix4 = extractFirstFourDigits(phoneOrPrefix)
+        return if (gender == "female") {
+            if (prefix4.isNotEmpty()) prefix4 else "••••"
+        } else {
+            realName.trim().ifBlank { if (prefix4.isNotEmpty()) prefix4 else "عضو الصحبة" }
+        }
     }
 
     fun todayDateKey(): String {
