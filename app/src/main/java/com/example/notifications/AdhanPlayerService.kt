@@ -11,19 +11,95 @@ import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+
+/**
+ * Local disk cache for the selected Muadhin MP3 so the Adhan starts at 0ms delay
+ * synchronized with the full-screen overlay (no 30-60s network buffer hang!).
+ */
+object AdhanCacheHelper {
+    private const val MIN_VALID_BYTES = 12_000L
+
+    fun getCachedFile(context: Context, muadhinId: String): File {
+        val safeId = muadhinId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "default" }
+        return File(context.applicationContext.filesDir, "adhan_$safeId.mp3")
+    }
+
+    fun hasValidCache(context: Context, muadhinId: String): Boolean {
+        val f = getCachedFile(context, muadhinId)
+        return f.exists() && f.length() >= MIN_VALID_BYTES
+    }
+
+    suspend fun precache(
+        context: Context,
+        muadhinId: String,
+        primaryUrl: String,
+        fallbackUrl: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val target = getCachedFile(context, muadhinId)
+        if (target.exists() && target.length() >= MIN_VALID_BYTES) return@withContext true
+
+        val candidates = listOf(
+            primaryUrl,
+            fallbackUrl,
+            "https://cdn.aladhan.com/audio/adhans/a1.mp3",
+            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+        ).distinct()
+
+        for (urlStr in candidates) {
+            val tmp = File(context.applicationContext.filesDir, "${target.name}.tmp")
+            val ok = runCatching {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6_000
+                    readTimeout = 10_000
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                }
+                conn.connect()
+                if (conn.responseCode in 200..299) {
+                    conn.inputStream.use { input ->
+                        tmp.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    conn.disconnect()
+                    if (tmp.length() >= MIN_VALID_BYTES) {
+                        if (target.exists()) target.delete()
+                        tmp.renameTo(target)
+                    } else {
+                        tmp.delete()
+                        false
+                    }
+                } else {
+                    conn.disconnect()
+                    false
+                }
+            }.getOrDefault(false)
+            if (ok) return@withContext true
+            runCatching { if (tmp.exists()) tmp.delete() }
+        }
+        false
+    }
+}
 
 /**
  * Foreground service that reliably wakes the CPU/screen, launches the full-screen
  * AdhanOverlayActivity over other apps/lockscreen, requests alarm audio focus,
- * streams Adhan MP3 with backup URLs, and falls back to device alarm tone + Arabic TTS
- * so the Adhan ALWAYS sounds unmistakably even offline.
+ * plays the cached Muadhin MP3 INSTANTLY (0ms delay), or streams with a strict
+ * 4-second watchdog timeout falling back immediately to loud alarm + Arabic TTS.
  */
 class AdhanPlayerService : Service() {
 
@@ -33,6 +109,10 @@ class AdhanPlayerService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioManager: AudioManager? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var prepareWatchdog: Runnable? = null
+    private var audioStarted = false
+    private var fallbackActivated = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -43,8 +123,13 @@ class AdhanPlayerService : Service() {
             return START_NOT_STICKY
         }
 
+        audioStarted = false
+        fallbackActivated = false
+        cancelWatchdog()
+
         val prayerLabel = intent?.getStringExtra(EXTRA_PRAYER_LABEL) ?: "الصلاة"
         val prayerTimeText = intent?.getStringExtra(EXTRA_PRAYER_TIME).orEmpty()
+        val muadhinId = intent?.getStringExtra(EXTRA_MUADHIN_ID) ?: "makkah"
         val muadhinName = intent?.getStringExtra(EXTRA_MUADHIN_NAME) ?: "أذان الحرم المكي"
         val primaryUrl = intent?.getStringExtra(EXTRA_ADHAN_URL)
             ?: "https://cdn.aladhan.com/audio/adhans/a1.mp3"
@@ -59,22 +144,100 @@ class AdhanPlayerService : Service() {
             buildAdhanNotification(prayerLabel, prayerTimeText, muadhinName)
         )
 
-        // Launch full-screen Adhan overlay immediately (works over lockscreen and other apps!)
+        // Start audio FIRST (or simultaneously) so there is zero lag behind the overlay!
+        val cachedFile = AdhanCacheHelper.getCachedFile(this, muadhinId)
+        val urls = listOfNotNull(
+            primaryUrl,
+            fallbackUrl,
+            "https://cdn.aladhan.com/audio/adhans/a1.mp3",
+            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+        ).distinct()
+
+        if (cachedFile.exists() && cachedFile.length() >= 12_000L) {
+            playLocalFileImmediately(cachedFile, urls, prayerLabel)
+        } else {
+            // Stream with strict 4s watchdog so audio NEVER hangs for a minute!
+            startPrepareWatchdog(prayerLabel)
+            playAdhanAttempt(urls, index = 0, prayerLabel = prayerLabel)
+            // Cache in background so future Adhan triggers play at 0ms delay
+            Thread {
+                runCatching {
+                    val conn = (URL(primaryUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6_000
+                        readTimeout = 10_000
+                        instanceFollowRedirects = true
+                    }
+                    conn.connect()
+                    if (conn.responseCode in 200..299) {
+                        val tmp = File(filesDir, "${cachedFile.name}.tmp")
+                        conn.inputStream.use { inp -> tmp.outputStream().use { out -> inp.copyTo(out) } }
+                        if (tmp.length() >= 12_000L) {
+                            if (cachedFile.exists()) cachedFile.delete()
+                            tmp.renameTo(cachedFile)
+                        } else tmp.delete()
+                    }
+                    conn.disconnect()
+                }
+            }.start()
+        }
+
+        // Launch full-screen Adhan overlay right with the audio!
         runCatching {
             startActivity(
                 AdhanOverlayActivity.createIntent(this, prayerLabel, prayerTimeText, muadhinName)
             )
         }
-
-        val urls = listOfNotNull(
-            primaryUrl,
-            fallbackUrl,
-            "https://cdn.aladhan.com/audio/adhans/a1.mp3",
-            "https://cdn.aladhan.com/audio/adhans/a2.mp3",
-            "https://www.islamcan.com/audio/adhan/azan1.mp3"
-        ).distinct()
-        playAdhanAttempt(urls, index = 0, prayerLabel = prayerLabel)
         return START_NOT_STICKY
+    }
+
+    private fun startPrepareWatchdog(prayerLabel: String) {
+        cancelWatchdog()
+        val runnable = Runnable {
+            if (!audioStarted && !fallbackActivated) {
+                fallbackActivated = true
+                releaseMediaPlayer()
+                playOfflineFallback(prayerLabel)
+            }
+        }
+        prepareWatchdog = runnable
+        mainHandler.postDelayed(runnable, 4_000L)
+    }
+
+    private fun cancelWatchdog() {
+        prepareWatchdog?.let { mainHandler.removeCallbacks(it) }
+        prepareWatchdog = null
+    }
+
+    private fun playLocalFileImmediately(file: File, backupUrls: List<String>, prayerLabel: String) {
+        releaseMediaPlayer()
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { stopAdhanAndSelf() }
+                setOnErrorListener { _, _, _ ->
+                    if (!fallbackActivated) {
+                        startPrepareWatchdog(prayerLabel)
+                        playAdhanAttempt(backupUrls, 0, prayerLabel)
+                    }
+                    true
+                }
+                prepare()
+                setVolume(1.0f, 1.0f)
+                start()
+                audioStarted = true
+            }
+            mediaPlayer = mp
+        }.onFailure {
+            startPrepareWatchdog(prayerLabel)
+            playAdhanAttempt(backupUrls, 0, prayerLabel)
+        }
     }
 
     private fun acquireWakeLock() {
@@ -114,8 +277,11 @@ class AdhanPlayerService : Service() {
     }
 
     private fun playAdhanAttempt(urls: List<String>, index: Int, prayerLabel: String) {
+        if (fallbackActivated) return
         releaseMediaPlayer()
         if (index >= urls.size) {
+            cancelWatchdog()
+            fallbackActivated = true
             playOfflineFallback(prayerLabel)
             return
         }
@@ -131,16 +297,24 @@ class AdhanPlayerService : Service() {
                 )
                 setDataSource(url)
                 setOnPreparedListener { player ->
+                    if (fallbackActivated) {
+                        runCatching { player.release() }
+                        return@setOnPreparedListener
+                    }
+                    cancelWatchdog()
                     runCatching {
                         player.setVolume(1.0f, 1.0f)
                         player.start()
+                        audioStarted = true
                     }.onFailure {
                         playAdhanAttempt(urls, index + 1, prayerLabel)
                     }
                 }
                 setOnCompletionListener { stopAdhanAndSelf() }
                 setOnErrorListener { _, _, _ ->
-                    playAdhanAttempt(urls, index + 1, prayerLabel)
+                    if (!fallbackActivated) {
+                        playAdhanAttempt(urls, index + 1, prayerLabel)
+                    }
                     true
                 }
                 prepareAsync()
@@ -243,6 +417,7 @@ class AdhanPlayerService : Service() {
     }
 
     private fun releaseAll() {
+        cancelWatchdog()
         releaseMediaPlayer()
         runCatching { fallbackRingtone?.stop() }
         fallbackRingtone = null
@@ -278,6 +453,7 @@ class AdhanPlayerService : Service() {
         const val ACTION_STOP = "com.example.notifications.ACTION_STOP_ADHAN"
         const val EXTRA_PRAYER_LABEL = "prayer_label"
         const val EXTRA_PRAYER_TIME = "prayer_time"
+        const val EXTRA_MUADHIN_ID = "muadhin_id"
         const val EXTRA_MUADHIN_NAME = "muadhin_name"
         const val EXTRA_ADHAN_URL = "adhan_url"
         const val EXTRA_FALLBACK_URL = "fallback_url"
@@ -289,11 +465,13 @@ class AdhanPlayerService : Service() {
             prayerTimeText: String = "",
             muadhinName: String = "أذان الحرم المكي",
             adhanUrl: String,
-            fallbackUrl: String
+            fallbackUrl: String,
+            muadhinId: String = "makkah"
         ) {
             val intent = Intent(context, AdhanPlayerService::class.java).apply {
                 putExtra(EXTRA_PRAYER_LABEL, prayerLabel)
                 putExtra(EXTRA_PRAYER_TIME, prayerTimeText)
+                putExtra(EXTRA_MUADHIN_ID, muadhinId)
                 putExtra(EXTRA_MUADHIN_NAME, muadhinName)
                 putExtra(EXTRA_ADHAN_URL, adhanUrl)
                 putExtra(EXTRA_FALLBACK_URL, fallbackUrl)

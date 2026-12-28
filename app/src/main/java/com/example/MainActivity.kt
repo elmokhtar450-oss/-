@@ -1,9 +1,11 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -27,9 +29,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -91,25 +99,38 @@ class MainActivity : ComponentActivity() {
             }
 
             val subScreen by vm.subScreen.collectAsState()
-            var notifGranted by remember {
-                mutableStateOf(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                    } else true
-                )
+            fun checkNotifGranted(): Boolean {
+                val runtimeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                } else true
+                return runtimeOk && NotificationManagerCompat.from(context).areNotificationsEnabled()
             }
+            var notifGranted by remember { mutableStateOf(checkNotifGranted()) }
+            var notifDenialCount by remember { mutableIntStateOf(0) }
+
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                val grantedNow = checkNotifGranted()
+                if (grantedNow && !notifGranted) {
+                    vm.scheduleAllExactAdhanAlarms()
+                    vm.scheduleThreeTimesDhikrReminders()
+                    vm.setHalfHourDhikrEnabled(prefs.halfHourDhikrEnabled)
+                }
+                notifGranted = grantedNow
+            }
+
             val notifPermLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) { granted ->
-                notifGranted = granted
-                if (granted) {
-                    vm.scheduleAllPrePrayerReminders()
+                val enabledNow = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+                notifGranted = enabledNow
+                if (enabledNow) {
+                    vm.scheduleAllExactAdhanAlarms()
                     vm.scheduleThreeTimesDhikrReminders()
                     vm.setHalfHourDhikrEnabled(prefs.halfHourDhikrEnabled)
                     vm.showToast("تم تفعيل الأذان والإشعارات والتذكيرات بنجاح 🤍")
                 } else {
-                    vm.dismissNotifPrompt()
-                    vm.showToast("يمكنك تفعيل الإشعارات لاحقاً من إعدادات الهاتف لتصلك التذكيرات")
+                    notifDenialCount += 1
+                    vm.showToast("لا يمكن استخدام التطبيق قبل تفعيل الإشعارات ليصلك الأذان والتذكيرات")
                 }
             }
 
@@ -181,9 +202,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Notify & show full-screen overlay on newly arrived cross-device prayer reminders
+                            // Notify & show full-screen overlay on newly arrived cross-device prayer reminders (only if account is active!)
                             val notifiedIds = remember { mutableStateListOf<String>() }
-                            LaunchedEffect(pendingReminders) {
+                            LaunchedEffect(pendingReminders, userProfile?.activeAccount) {
+                                if (userProfile?.activeAccount == false) return@LaunchedEffect
                                 pendingReminders.forEach { rem ->
                                     if (rem.id.isNotBlank() && rem.id !in notifiedIds) {
                                         notifiedIds.add(rem.id)
@@ -203,7 +225,8 @@ class MainActivity : ComponentActivity() {
 
                             // Notify & show full-screen overlay on newly arrived "Are you awake?" (أنت صاحي؟) pings
                             val notifiedWakeupIds = remember { mutableStateListOf<String>() }
-                            LaunchedEffect(pendingWakeupPings) {
+                            LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount) {
+                                if (userProfile?.activeAccount == false) return@LaunchedEffect
                                 pendingWakeupPings.forEach { ping ->
                                     if (ping.id.isNotBlank() && ping.id !in notifiedWakeupIds) {
                                         notifiedWakeupIds.add(ping.id)
@@ -224,7 +247,8 @@ class MainActivity : ComponentActivity() {
                             // Global broadcast alert when another member posts a Fajr wake-up request
                             val globalWakeups by cloudVm.fajrWakeups.collectAsState()
                             val notifiedGlobalWakeupIds = remember { mutableStateListOf<String>() }
-                            LaunchedEffect(globalWakeups) {
+                            LaunchedEffect(globalWakeups, userProfile?.activeAccount) {
+                                if (userProfile?.activeAccount == false) return@LaunchedEffect
                                 val cutoffMs = System.currentTimeMillis() - 15L * 60_000L
                                 globalWakeups.forEach { entry ->
                                     val entryMs = entry.createdAt?.toDate()?.time ?: 0L
@@ -274,6 +298,16 @@ class MainActivity : ComponentActivity() {
                                         CircularProgressIndicator()
                                     }
                                 }
+                                userProfile?.activeAccount == false -> {
+                                    BannedAccountScreen(
+                                        onRefreshStatus = {
+                                            cloudVm.refreshProfileStatus()
+                                        },
+                                        onSignOut = {
+                                            scope.launch { CloudAuthHelper.signOutCloud(context) }
+                                        }
+                                    )
+                                }
                                 userProfile == null || userProfile?.profileCompleted != true -> {
                                     CompleteProfileScreen(
                                         appTitle = mergedConfig["app_title"] ?: "الصحبة الصالحة",
@@ -310,19 +344,36 @@ class MainActivity : ComponentActivity() {
                                         pendingReminders = pendingReminders,
                                         pendingWakeupPings = pendingWakeupPings
                                     )
-                                    if (!notifGranted && !prefs.notifPromptDismissed && subScreen == SubScreen.None) {
+                                    if (!notifGranted && subScreen == SubScreen.None) {
                                         NotificationGateDialog(
+                                            showOpenSettings = notifDenialCount >= 1 || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                                                !NotificationManagerCompat.from(context).areNotificationsEnabled(),
                                             onAllow = {
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && notifDenialCount == 0) {
+                                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && notifDenialCount == 1) {
                                                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                                 } else {
-                                                    notifGranted = true
-                                                    vm.dismissNotifPrompt()
+                                                    runCatching {
+                                                        val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                        context.startActivity(settingsIntent)
+                                                    }
                                                 }
                                             },
-                                            onLater = { vm.dismissNotifPrompt() }
+                                            onOpenSettings = {
+                                                runCatching {
+                                                    val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                    context.startActivity(settingsIntent)
+                                                }
+                                            }
                                         )
-                                    } else if (prefs.showWelcomeAfterLogin && (notifGranted || prefs.notifPromptDismissed)) {
+                                    } else if (prefs.showWelcomeAfterLogin && notifGranted) {
                                         WelcomeGroupDialog(
                                             userName = if (userProfile?.gender == "female") "أختنا الكريمة" else (userProfile?.displayName?.ifBlank { prefs.userName } ?: prefs.userName),
                                             welcomeTitle = mergedConfig["welcome_title"] ?: "أهلاً بك في الصحبة الصالحة 🤍",
@@ -348,56 +399,151 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun BannedAccountScreen(
+    onRefreshStatus: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Block,
+                        contentDescription = "حساب محظور",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Text(
+                        text = "الحساب محظور",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "تم حظر حسابك من المطور عمر مختار لمخالفة شروط التطبيق",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 28.sp,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "لن تتمكن من الدخول إلى التطبيق إلا بعد فك الحظر من إدارة التطبيق.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = onRefreshStatus,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("banned_refresh_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تحديث حالة الحساب", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("banned_signout_button")
+                    ) {
+                        Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("تسجيل الخروج")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun NotificationGateDialog(
+    showOpenSettings: Boolean,
     onAllow: () -> Unit,
-    onLater: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = onLater,
+        onDismissRequest = { /* Mandatory — cannot dismiss without granting notifications */ },
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
         icon = {
             Icon(
                 Icons.Rounded.NotificationsActive,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             )
         },
         title = {
             Text(
-                "اسمح بالإشعارات لتجربة التذكيرات",
-                fontWeight = FontWeight.ExtraBold
+                "تفعيل الإشعارات مطلوب للدخول",
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "عشان يوصلك كل تذكيرات الصحبة الصالحة في وقتها، يرجى السماح بإرسال الإشعارات:",
-                    style = MaterialTheme.typography.bodyMedium
+                    "يجب السماح بالإشعارات أولاً قبل استخدام تطبيق الصحبة الصالحة لضمان وصول:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
                 )
                 listOf(
-                    "• تذكير قبل كل صلاة (الخمس صلوات)",
-                    "• تذكيرات الصحبة المباشرة من أصدقائك",
-                    "• نداء الفجر: مين صاحي ومنبه الاستيقاظ",
-                    "• تذكير صيام يوم الإثنين والخميس",
-                    "• الصلاة على النبي ﷺ يوم الجمعة"
+                    "• شاشة وصوت الأذان تلقائياً عند كل صلاة",
+                    "• الصلاة على النبي ﷺ والذكر كل ٣٠ دقيقة",
+                    "• أذكار الصباح بعد الفجر وأذكار بعد كل صلاة",
+                    "• نداء الفجر (مين صاحي؟) وتذكيرات الصحبة",
+                    "• تنبيهات الصيام والمسابقات اليومية"
                 ).forEach { line ->
                     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = onAllow,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("allow_notifications_gate_button")
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("السماح بالإشعارات")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onLater, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("لاحقاً")
+                Button(
+                    onClick = onAllow,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("allow_notifications_gate_button")
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("تفعيل الإشعارات الآن", fontWeight = FontWeight.Bold)
+                }
+                if (showOpenSettings) {
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_notif_settings_button")
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("فتح إعدادات الإشعارات")
+                    }
+                }
             }
         }
     )

@@ -449,8 +449,39 @@ class CloudSyncViewModel(
         viewModelScope.launch {
             val res = repo.adminSetAccountActive(targetUid, active)
             _feedbackMessage.value = if (res.isSuccess) {
-                if (active) "تم تفعيل الحساب" else "تم إيقاف الحساب"
+                if (active) "تم تفعيل الحساب واسترجاعه ✓" else "تم حظر الحساب وإيقافه"
             } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminBanAccount(targetUid: String, memberName: String = "") {
+        viewModelScope.launch {
+            val res = repo.adminBanAndRemoveFromDirectory(targetUid)
+            _feedbackMessage.value = if (res.isSuccess) {
+                val label = if (memberName.isNotBlank()) "«$memberName»" else "الحساب"
+                "تم حظر $label وحذفه من الصحبة ومنعه من الدخول نهائياً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminRestoreAccount(profile: CloudUserProfile) {
+        viewModelScope.launch {
+            val res = repo.adminRestoreAccount(profile)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم فك الحظر واسترجاع حساب «${profile.displayName}» بنجاح ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun refreshProfileStatus(onResult: (CloudUserProfile?) -> Unit = {}) {
+        viewModelScope.launch {
+            val latest = repo.fetchUserProfileOnce(uid)
+            onResult(latest)
+            if (latest?.activeAccount == true) {
+                _feedbackMessage.value = "تم فك الحظر وتحديث حالة حسابك ✓"
+            } else if (latest?.activeAccount == false) {
+                _feedbackMessage.value = "الحساب لا يزال محظوراً من المطور عمر مختار"
+            }
         }
     }
 

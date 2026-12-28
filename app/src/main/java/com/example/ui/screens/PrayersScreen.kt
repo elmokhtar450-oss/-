@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrayersScreen(
     vm: SohbaViewModel,
@@ -70,15 +72,25 @@ fun PrayersScreen(
     val challengeDays by vm.challengeDays.collectAsState()
     val configMap by vm.configMap.collectAsState()
     val audioState by vm.audioState.collectAsState()
+    val isRefreshing by vm.isRefreshing.collectAsState()
+    val refreshTick by vm.refreshTick.collectAsState()
+    val todayDateKey by vm.todayDateKey.collectAsState()
+    val tick by vm.tick.collectAsState()
 
     val appTitle = configMap["app_title"] ?: "الصحبة الصالحة"
     val tasksTitle = configMap["tasks_title"] ?: "مهام الصحبة اليومية"
     val dailyAyahText = configMap["daily_ayah_text"] ?: SeedData.dailyInspirations.first().text
     val dailyAyahSource = configMap["daily_ayah_source"] ?: SeedData.dailyInspirations.first().source
 
-    val hijri = remember { PrayerTimesCalculator.getHijriDate() }
-    val dailyBundle = remember { DailyContentBank.todayBundle() }
-    val todayInspiration = remember(dailyAyahText, dailyAyahSource, dailyBundle) {
+    val hijri = remember(todayDateKey, refreshTick) { PrayerTimesCalculator.getHijriDate() }
+    val dailyBundle = remember(todayDateKey, refreshTick) {
+        DailyContentBank.todayBundle(Calendar.getInstance(), offset = 0)
+    }
+    val nowMin = remember(tick) {
+        val c = Calendar.getInstance()
+        c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
+    }
+    val todayInspiration = remember(dailyAyahText, dailyAyahSource, dailyBundle, configMap) {
         if (configMap["daily_ayah_text"].isNullOrBlank()) {
             DailyInspiration(1, "آية اليوم", dailyBundle.verse.textAr, dailyBundle.verse.sourceAr)
         } else {
@@ -119,13 +131,18 @@ fun PrayersScreen(
     val level = computeLevel(prefs.totalXp)
     val muadhin = SeedData.muadhins.firstOrNull { it.id == prefs.selectedMuadhinId } ?: SeedData.muadhins.first()
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { vm.refreshAppData() },
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         // Greeting & Location Bar
         item {
             Row(
@@ -157,6 +174,13 @@ fun PrayersScreen(
                         )
                     }
                 }
+                FilledTonalIconButton(
+                    onClick = { vm.refreshAppData() },
+                    modifier = Modifier.testTag("home_refresh_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "تحديث التطبيق والمحتوى")
+                }
+                Spacer(Modifier.width(4.dp))
                 FilledTonalIconButton(
                     onClick = {
                         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -630,7 +654,7 @@ fun PrayersScreen(
         item {
             SectionHeader(
                 title = "مواقيت الصلاة وتتبع اليوم",
-                subtitle = "اضغط على أي صلاة لتسجيلها (جماعة +٢٥ • وقتها +١٥)"
+                subtitle = "متاح تسجيل الصلوات التي أذّن وقتها فقط (جماعة +٢٥ • وقتها +١٥)"
             )
             Spacer(Modifier.height(10.dp))
             Card(
@@ -642,12 +666,21 @@ fun PrayersScreen(
                     PrayerType.entries.forEachIndexed { idx, prayer ->
                         val isNext = prayer == schedule.nextPrayer
                         val status = statusMap[prayer.key] ?: PrayerStatus.PENDING
-                        val timeText = PrayerTimesCalculator.formatMinutes12h(schedule.timesMinutes.getValue(prayer))
+                        val prayerMin = schedule.timesMinutes.getValue(prayer)
+                        val timeText = PrayerTimesCalculator.formatMinutes12h(prayerMin)
+                        val isUnlocked = prayer.isTrackable && nowMin >= prayerMin
+                        val isLockedFuture = prayer.isTrackable && !isUnlocked
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(if (isNext) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-                                .clickable(enabled = prayer.isTrackable) { selectedPrayerForStatus = prayer }
+                                .clickable(enabled = prayer.isTrackable) {
+                                    if (isUnlocked) {
+                                        selectedPrayerForStatus = prayer
+                                    } else {
+                                        vm.showToast("لا يمكن تسجيل صلاة ${prayer.labelAr} قبل دخول وقتها ($timeText)")
+                                    }
+                                }
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
                                 .testTag("prayer_row_${prayer.key}"),
                             verticalAlignment = Alignment.CenterVertically
@@ -662,7 +695,11 @@ fun PrayersScreen(
                                     PrayerType.ISHA -> Icons.Rounded.Bedtime
                                 },
                                 contentDescription = prayer.labelAr,
-                                tint = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = when {
+                                    isNext -> MaterialTheme.colorScheme.primary
+                                    isLockedFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(24.dp)
                             )
                             Spacer(Modifier.width(14.dp))
@@ -670,11 +707,17 @@ fun PrayersScreen(
                                 Text(
                                     prayer.labelAr,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    color = when {
+                                        isNext -> MaterialTheme.colorScheme.primary
+                                        isLockedFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
                                     fontWeight = FontWeight.Bold
                                 )
-                                if (isNext) {
-                                    Text("الصلاة القادمة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                when {
+                                    isNext -> Text("الصلاة القادمة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    isLockedFuture -> Text("مغلقة حتى يؤذن", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                                    prayer.isTrackable -> Text("أذّن وقتها — اضغط للتأكيد", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
                                 }
                             }
                             Text(
@@ -682,11 +725,32 @@ fun PrayersScreen(
                                 fontFamily = TajawalFontFamily,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                color = when {
+                                    isNext -> MaterialTheme.colorScheme.primary
+                                    isLockedFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
                             )
                             if (prayer.isTrackable) {
                                 Spacer(Modifier.width(10.dp))
-                                StatusChipSmall(status)
+                                if (isLockedFuture) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Lock, contentDescription = "لم يحن وقتها", modifier = Modifier.size(13.dp))
+                                            Text("لم يحن وقتها", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                } else {
+                                    StatusChipSmall(status)
+                                }
                             }
                         }
                         if (idx < PrayerType.entries.lastIndex) {
@@ -880,6 +944,7 @@ fun PrayersScreen(
                     }
                 }
             }
+        }
         }
     }
 

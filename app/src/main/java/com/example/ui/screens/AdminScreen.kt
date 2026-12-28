@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.cloud.CloudAppConfig
+import com.example.data.cloud.CloudUserProfile
 import com.example.data.local.*
 import com.example.data.model.AdminRole
 import com.example.ui.CloudSyncViewModel
@@ -87,6 +88,7 @@ fun AdminScreen(
     var editingMember by remember { mutableStateOf<SohbaMemberEntity?>(null) }
     var showAddMember by remember { mutableStateOf(false) }
     var managingQuiz by remember { mutableStateOf<QuizEntity?>(null) }
+    var pendingBanUser by remember { mutableStateOf<CloudUserProfile?>(null) }
 
     Scaffold(
         topBar = {
@@ -104,6 +106,11 @@ fun AdminScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { vm.refreshAppData() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "تحديث البيانات")
                     }
                 }
             )
@@ -481,39 +488,106 @@ fun AdminScreen(
                         }
                         if (cloudUsers.isNotEmpty()) {
                             item(key = "world_users_hdr") {
-                                SectionHeader(title = "الحسابات المسجلة حول العالم (${cloudUsers.size})")
+                                val bannedCount = cloudUsers.count { !it.activeAccount }
+                                SectionHeader(
+                                    title = "جميع الحسابات المسجلة (${cloudUsers.size})",
+                                    subtitle = "البيانات الكاملة خاصة بالإدارة فقط • المحظورون: $bannedCount"
+                                )
                             }
                             items(cloudUsers, key = { "world_u_${it.userId}" }) { u ->
-                                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(u.displayName.ifBlank { "عضو جديد" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                                Text(
-                                                    "${u.fullPhone.ifBlank { "—" }} • ${u.governorate}، ${u.country}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.primary
+                                val isFemale = u.gender == "female"
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (u.activeAccount) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = u.displayName.ifBlank { "عضو جديد" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                PillTag(
+                                                    text = if (isFemale) "أنثى" else "ذكر",
+                                                    containerColor = if (isFemale) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                                                    contentColor = if (isFemale) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
-                                                Text(
-                                                    "${u.email} • ${u.xp} نقطة • ${if (u.activeAccount) "نشط" else "موقوف"}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (u.activeAccount) MosqueEmerald else MaterialTheme.colorScheme.error
+                                                PillTag(
+                                                    text = if (u.activeAccount) "نشط" else "محظور",
+                                                    containerColor = if (u.activeAccount) MosqueEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.errorContainer,
+                                                    contentColor = if (u.activeAccount) MosqueEmerald else MaterialTheme.colorScheme.error
                                                 )
                                             }
-                                            Switch(
-                                                checked = u.activeAccount,
-                                                onCheckedChange = { cloudVm?.adminToggleAccountActive(u.userId, it) }
-                                            )
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            TextButton(
-                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, u.xp + 50) },
-                                                modifier = Modifier.heightIn(min = 48.dp)
-                                            ) { Text("+50 نقطة") }
-                                            TextButton(
-                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, (u.xp - 20).coerceAtLeast(0)) },
-                                                modifier = Modifier.heightIn(min = 48.dp)
-                                            ) { Text("-20 نقطة") }
+                                        Text(
+                                            "البريد (جوجل): ${u.email.ifBlank { "غير متوفر" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            "الهاتف الكامل: ${u.fullPhone.ifBlank { "غير مسجل" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            "الموقع: ${u.governorate.ifBlank { "—" }}، ${u.country.ifBlank { "—" }} • ${u.xp} نقطة • سلسلة ${u.streakDays} يوم",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                TextButton(
+                                                    onClick = { cloudVm?.adminUpdateMemberXp(u.userId, u.xp + 50) },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) { Text("+50") }
+                                                TextButton(
+                                                    onClick = { cloudVm?.adminUpdateMemberXp(u.userId, (u.xp - 20).coerceAtLeast(0)) },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) { Text("-20") }
+                                            }
+                                            if (u.activeAccount) {
+                                                Button(
+                                                    onClick = { pendingBanUser = u },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.error,
+                                                        contentColor = MaterialTheme.colorScheme.onError
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("حظر وحذف", fontWeight = FontWeight.Bold)
+                                                }
+                                            } else {
+                                                Button(
+                                                    onClick = { cloudVm?.adminRestoreAccount(u) },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MosqueEmerald,
+                                                        contentColor = androidx.compose.ui.graphics.Color.White
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("استرجاع الحساب", fontWeight = FontWeight.Bold)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -991,6 +1065,35 @@ fun AdminScreen(
             },
             confirmButton = {
                 TextButton(onClick = { managingQuiz = null }) { Text("إغلاق") }
+            }
+        )
+    }
+
+    // Confirm Permanent Ban & Remove from Sohba Directory
+    pendingBanUser?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingBanUser = null },
+            icon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("حظر وحذف الحساب؟", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text(
+                    "سيتم حذف «${target.displayName}» من الصحبة ومنعه من دخول التطبيق نهائياً (وستظهر له رسالة: تم حظر حسابك من المطور عمر مختار لمخالفة شروط التطبيق) حتى تقوم باسترجاعه من لوحة التحكم."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        cloudVm?.adminBanAccount(target.userId.ifBlank { target.id }, target.displayName)
+                        pendingBanUser = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("تأكيد الحظر والحذف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBanUser = null }) { Text("إلغاء") }
             }
         )
     }

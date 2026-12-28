@@ -192,6 +192,13 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun fetchUserProfileOnce(uid: String): CloudUserProfile? {
+        return runCatching {
+            val snap = db.document("users/$uid").get().await()
+            if (!snap.exists()) null else snap.toObject(CloudUserProfile::class.java, estimate)
+        }.getOrNull()
+    }
+
     suspend fun adminSetAccountActive(targetUid: String, active: Boolean): Result<Unit> {
         return try {
             val batch = db.batch()
@@ -199,9 +206,75 @@ class CloudRepository(private val db: FirebaseFirestore) {
                 db.document("users/$targetUid"),
                 mapOf("activeAccount" to active, "updatedAt" to FieldValue.serverTimestamp())
             )
-            batch.update(
+            batch.set(
                 db.document("sohba_directory/$targetUid"),
-                mapOf("activeAccount" to active, "updatedAt" to FieldValue.serverTimestamp())
+                mapOf("activeAccount" to active, "updatedAt" to FieldValue.serverTimestamp()),
+                SetOptions.merge()
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Permanently bans a user account (activeAccount = false on users/$uid so they cannot
+     * re-enter even after signing in again with Google) AND removes them from the public
+     * sohba_directory immediately. Only the admin can later restore them.
+     */
+    suspend fun adminBanAndRemoveFromDirectory(targetUid: String): Result<Unit> {
+        return try {
+            val batch = db.batch()
+            batch.update(
+                db.document("users/$targetUid"),
+                mapOf("activeAccount" to false, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.delete(db.document("sohba_directory/$targetUid"))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Restores a previously banned account and re-adds it safely to sohba_directory
+     * while preserving strict female privacy (never publishing a female user's real name).
+     */
+    suspend fun adminRestoreAccount(profile: CloudUserProfile): Result<Unit> {
+        val targetUid = profile.userId.ifBlank { profile.id }
+        if (targetUid.isBlank()) return Result.failure(IllegalArgumentException("Missing userId"))
+        val safeGender = if (profile.gender == "female") "female" else "male"
+        val prefix4 = CloudConstants.extractFirstFourDigits(profile.fullPhone)
+        val publicName = CloudConstants.publicLabelFor(safeGender, profile.displayName, profile.fullPhone)
+        return try {
+            val batch = db.batch()
+            batch.update(
+                db.document("users/$targetUid"),
+                mapOf("activeAccount" to true, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.set(
+                db.document("sohba_directory/$targetUid"),
+                mapOf(
+                    "userId" to targetUid,
+                    "displayName" to publicName,
+                    "phonePrefix4" to prefix4,
+                    "country" to profile.country.trim().take(60),
+                    "governorate" to profile.governorate.trim().take(60),
+                    "xp" to profile.xp.coerceAtLeast(0),
+                    "streakDays" to profile.streakDays.coerceAtLeast(0),
+                    "activeAccount" to true,
+                    "gender" to safeGender,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
             )
             batch.commit().await()
             Result.success(Unit)

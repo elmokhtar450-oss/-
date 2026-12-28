@@ -11,6 +11,7 @@ import com.example.SohbaApp
 import com.example.data.cloud.CloudConstants
 import com.example.data.local.*
 import com.example.data.model.*
+import com.example.notifications.AdhanCacheHelper
 import com.example.notifications.AdhanPlayerService
 import com.example.notifications.ReminderNotifier
 import com.example.ui.theme.ThemeMode
@@ -127,6 +128,16 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     val adminAccessLevel: StateFlow<AdminAccessLevel> = _adminAccessLevel.asStateFlow()
 
     private val _tick = MutableStateFlow(System.currentTimeMillis())
+    val tick: StateFlow<Long> = _tick.asStateFlow()
+
+    private val _todayDateKey = MutableStateFlow(repo.todayKey())
+    val todayDateKey: StateFlow<String> = _todayDateKey.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _refreshTick = MutableStateFlow(0)
+    val refreshTick: StateFlow<Int> = _refreshTick.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -181,11 +192,16 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 delay(1000L)
                 _tick.value = System.currentTimeMillis()
+                val newDay = repo.todayKey()
+                if (newDay != _todayDateKey.value) {
+                    _todayDateKey.value = newDay
+                    scheduleAllExactAdhanAlarms()
+                }
                 checkAndTriggerForegroundAdhan()
             }
         }
         viewModelScope.launch {
-            // Keep exact Adhan alarms & post-prayer/morning adhkar synced whenever prefs change
+            // Keep exact Adhan alarms, local MP3 cache & adhkar synced whenever prefs change
             prefs.map {
                 Triple(
                     it.cityId to it.calculationMethod,
@@ -195,6 +211,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             }
                 .distinctUntilChanged()
                 .collect { (_, muadhinNotif, halfHourEnabled) ->
+                    precacheMuadhinAudio(muadhinNotif.first)
                     if (muadhinNotif.second) {
                         scheduleAllExactAdhanAlarms()
                     }
@@ -204,6 +221,36 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                         ReminderNotifier.cancelHalfHourDhikr(app)
                     }
                 }
+        }
+    }
+
+    private fun precacheMuadhinAudio(muadhinId: String) {
+        val muadhin = SeedData.muadhins.firstOrNull { it.id == muadhinId }
+            ?: SeedData.muadhins.first()
+        val fallback = if (muadhin.id == "makkah") {
+            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+        } else {
+            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
+        }
+        viewModelScope.launch {
+            AdhanCacheHelper.precache(app, muadhin.id, muadhin.sampleUrl, fallback)
+        }
+    }
+
+    fun refreshAppData(onExtraRefresh: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            _tick.value = System.currentTimeMillis()
+            _todayDateKey.value = repo.todayKey()
+            _refreshTick.value += 1
+            onExtraRefresh()
+            precacheMuadhinAudio(prefs.value.selectedMuadhinId)
+            if (prefs.value.prayerNotificationsEnabled) {
+                scheduleAllExactAdhanAlarms()
+            }
+            delay(450L)
+            _isRefreshing.value = false
+            _toastMessage.value = "تم تحديث التطبيق والمواقيت والمحتوى اليومي ✓"
         }
     }
 
@@ -235,7 +282,8 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                         prayerTimeText = timeText,
                         muadhinName = muadhin.nameAr,
                         adhanUrl = muadhin.sampleUrl,
-                        fallbackUrl = fallback
+                        fallbackUrl = fallback,
+                        muadhinId = muadhin.id
                     )
                     _toastMessage.value = "حان الآن موعد أذان ${prayer.labelAr} 🕌"
                     // Re-schedule tomorrow's alarm for this prayer
@@ -264,7 +312,8 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             prayerTimeText = PrayerTimesCalculator.formatMinutes12h(nextMin),
             muadhinName = muadhin.nameAr,
             adhanUrl = muadhin.sampleUrl,
-            fallbackUrl = fallback
+            fallbackUrl = fallback,
+            muadhinId = muadhin.id
         )
     }
 
@@ -297,7 +346,8 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 prayerTimeText = PrayerTimesCalculator.formatMinutes12h(prayerMin),
                 muadhinName = muadhin.nameAr,
                 adhanUrl = muadhin.sampleUrl,
-                fallbackUrl = fallback
+                fallbackUrl = fallback,
+                muadhinId = muadhin.id
             )
 
             // Post-prayer adhkar reminder (+10 min after each of the 5 prayers)
@@ -1060,7 +1110,11 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     fun setCity(cityId: String) = viewModelScope.launch { repo.prefs.setCity(cityId) }
     fun setCalculationMethod(key: String) = viewModelScope.launch { repo.prefs.setCalculationMethod(key) }
     fun setPreAdhanMinutes(min: Int) = viewModelScope.launch { repo.prefs.setPreAdhanMinutes(min) }
-    fun setMuadhin(id: String) = viewModelScope.launch { repo.prefs.setMuadhin(id) }
+    fun setMuadhin(id: String) = viewModelScope.launch {
+        repo.prefs.setMuadhin(id)
+        precacheMuadhinAudio(id)
+        _toastMessage.value = "جاري تجهيز صوت المؤذن محلياً ليبدأ فوراً مع الأذان ✓"
+    }
     fun setFullAdhan(full: Boolean) = viewModelScope.launch { repo.prefs.setFullAdhan(full) }
     fun setNotificationPrefs(prayer: Boolean, adhkar: Boolean, fasting: Boolean) =
         viewModelScope.launch { repo.prefs.setNotificationPrefs(prayer, adhkar, fasting) }

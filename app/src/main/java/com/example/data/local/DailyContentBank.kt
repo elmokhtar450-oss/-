@@ -220,14 +220,26 @@ object DailyContentBank {
         DailyAllahName("الصَّبُورُ", "الحليم الذي لا يعاجل العصاة بالعقوبة، ويفتح لهم أبواب التوبة.")
     )
 
-    fun todayBundle(dayOfYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)): DailyBundle {
-        val safeDay = dayOfYear.coerceAtLeast(1)
+    fun todayBundle(
+        cal: java.util.Calendar = java.util.Calendar.getInstance(),
+        offset: Int = 0
+    ): DailyBundle {
+        val year = cal.get(java.util.Calendar.YEAR)
+        val dayOfYear = cal.get(java.util.Calendar.DAY_OF_YEAR)
+        val seed = (year * 366 + dayOfYear + offset).coerceAtLeast(1)
         return DailyBundle(
-            dayIndex = safeDay,
-            verse = dailyVerses[safeDay % dailyVerses.size],
-            dua = dailyDuas[safeDay % dailyDuas.size],
-            hadith = dailyHadiths[safeDay % dailyHadiths.size],
-            allahName = allahNames99[safeDay % allahNames99.size]
+            dayIndex = dayOfYear,
+            verse = dailyVerses[seed % dailyVerses.size],
+            dua = dailyDuas[(seed + 7) % dailyDuas.size],
+            hadith = dailyHadiths[(seed + 13) % dailyHadiths.size],
+            allahName = allahNames99[(seed + 19) % allahNames99.size]
         )
+    }
+
+    fun todayBundle(dayOfYear: Int): DailyBundle {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_YEAR, dayOfYear.coerceAtLeast(1))
+        }
+        return todayBundle(cal, 0)
     }
 }

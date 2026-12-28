@@ -266,13 +266,15 @@ object ReminderNotifier {
         prayerTimeText: String = "",
         muadhinName: String = "أذان الحرم المكي",
         adhanUrl: String,
-        fallbackUrl: String
+        fallbackUrl: String,
+        muadhinId: String = "makkah"
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
             putExtra("isAdhanTime", true)
             putExtra("prayerLabel", prayerLabel)
             putExtra("prayerTimeText", prayerTimeText)
+            putExtra("muadhinId", muadhinId)
             putExtra("muadhinName", muadhinName)
             putExtra("adhanUrl", adhanUrl)
             putExtra("fallbackUrl", fallbackUrl)
@@ -348,6 +350,7 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         if (isAdhanTime) {
             val prayerLabel = intent.getStringExtra("prayerLabel") ?: "الصلاة"
             val prayerTimeText = intent.getStringExtra("prayerTimeText").orEmpty()
+            val muadhinId = intent.getStringExtra("muadhinId") ?: "makkah"
             val muadhinName = intent.getStringExtra("muadhinName") ?: "أذان الحرم المكي"
             val adhanUrl = intent.getStringExtra("adhanUrl") ?: "https://cdn.aladhan.com/audio/adhans/a1.mp3"
             val fallbackUrl = intent.getStringExtra("fallbackUrl") ?: "https://cdn.aladhan.com/audio/adhans/a2.mp3"
@@ -369,7 +372,8 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 prayerTimeText = prayerTimeText,
                 muadhinName = muadhinName,
                 adhanUrl = adhanUrl,
-                fallbackUrl = fallbackUrl
+                fallbackUrl = fallbackUrl,
+                muadhinId = muadhinId
             )
             return
         }
