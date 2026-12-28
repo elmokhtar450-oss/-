@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.cloud.CloudAppConfig
+import com.example.data.cloud.CloudConstants
 import com.example.data.cloud.CloudUserProfile
 import com.example.data.local.*
 import com.example.data.model.AdminRole
@@ -68,14 +69,14 @@ fun AdminScreen(
         if (isFullAdmin) {
             listOf(
                 0 to "التحليلات",
+                8 to "الإرسال",
+                5 to "الحسابات",
                 1 to "المهام",
                 2 to "البرنامج اليومي",
                 3 to "نداء الفجر",
                 4 to "نصوص التطبيق",
-                5 to "الحسابات",
                 6 to "الأذكار",
                 7 to "المسابقات",
-                8 to "الإشعارات",
                 9 to "السجل"
             )
         } else {
@@ -997,40 +998,104 @@ fun AdminScreen(
                     }
                 }
 
-                // Announcements
+                // Broadcast tab ("الإرسال")
                 8 -> {
                     var title by remember { mutableStateOf("") }
                     var body by remember { mutableStateOf("") }
+                    val cloudAnnouncements by (cloudVm?.announcements?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            Card(shape = RoundedCornerShape(20.dp)) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("إرسال إشعار عام للجميع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان الإشعار") }, modifier = Modifier.fillMaxWidth())
-                                    OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("نص الرسالة") }, modifier = Modifier.fillMaxWidth())
+                        if (!isLiveCloudAdmin) {
+                            item(key = "broadcast_admin_warn") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "لإرسال الرسالة كإشعار لكل المستخدمين حول العالم، تأكد من تسجيل الدخول بحساب المطور: ${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "broadcast_form") {
+                            Card(shape = RoundedCornerShape(22.dp)) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("الإرسال لكل المستخدمين", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                    Text(
+                                        "أول ما ترسل الرسالة ستصل كإشعار فوري لجميع المستخدمين وتظهر داخل التطبيق مباشرةً.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = title,
+                                        onValueChange = { title = it },
+                                        label = { Text("عنوان الرسالة") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("admin_broadcast_title_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = body,
+                                        onValueChange = { body = it },
+                                        label = { Text("مضمون الرسالة") },
+                                        minLines = 3,
+                                        modifier = Modifier.fillMaxWidth().testTag("admin_broadcast_body_input")
+                                    )
                                     Button(
                                         onClick = {
-                                            vm.adminSendAnnouncement(title, body, "الجميع", selectedRole)
+                                            val t = title.trim()
+                                            val b = body.trim()
+                                            vm.adminSendAnnouncement(t, b, "الجميع", selectedRole)
                                             if (isLiveCloudAdmin) {
-                                                cloudVm?.adminSaveAnnouncement(title, body, "high")
+                                                cloudVm?.adminSaveAnnouncement(t, b, "high")
                                             }
                                             title = ""; body = ""
                                         },
                                         enabled = title.isNotBlank() && body.isNotBlank(),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) { Text(if (isLiveCloudAdmin) "إرسال لكل الهواتف في العالم" else "إرسال الآن") }
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("admin_broadcast_send_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Campaign, contentDescription = null)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (isLiveCloudAdmin) "إرسال لكل المستخدمين الآن" else "إرسال محلياً (سجّل بحساب المطور للبث العالمي)", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
-                        items(announcements, key = { it.id }) { a ->
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(a.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text(a.body, style = MaterialTheme.typography.bodySmall)
+                        if (cloudAnnouncements.isNotEmpty()) {
+                            item(key = "broadcast_cloud_hdr") {
+                                Text(
+                                    "الرسائل المرسلة لجميع المستخدمين (${cloudAnnouncements.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            items(cloudAnnouncements, key = { "cann_${it.id}" }) { ca ->
+                                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(ca.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(ca.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        IconButton(onClick = { cloudVm?.adminDeleteAnnouncement(ca.id) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "حذف الرسالة", tint = MaterialTheme.colorScheme.error)
+                                        }
                                     }
-                                    IconButton(onClick = { vm.adminDeleteAnnouncement(a.id, selectedRole) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف الإشعار", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        } else {
+                            items(announcements, key = { "lann_${it.id}" }) { a ->
+                                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(a.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(a.body, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        IconButton(onClick = { vm.adminDeleteAnnouncement(a.id, selectedRole) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "حذف الإشعار", tint = MaterialTheme.colorScheme.error)
+                                        }
                                     }
                                 }
                             }

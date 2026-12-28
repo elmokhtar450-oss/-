@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -49,6 +50,8 @@ import com.example.data.cloud.CloudWakeupPing
 import com.example.data.local.SohbaDatabase
 import com.example.data.model.PrayerStatus
 import com.example.notifications.ReminderNotifier
+import com.example.notifications.SohbaAlertService
+import com.example.notifications.WakeAlarmService
 import com.example.notifications.WakePromptActivity
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.MainTab
@@ -85,6 +88,9 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(Unit) {
                 val listener = FirebaseAuth.AuthStateListener { auth ->
                     currentUid = auth.currentUser?.uid
+                    if (auth.currentUser == null) {
+                        SohbaAlertService.stop(context)
+                    }
                 }
                 Firebase.auth.addAuthStateListener(listener)
                 onDispose { Firebase.auth.removeAuthStateListener(listener) }
@@ -202,16 +208,31 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Notify & show full-screen overlay on newly arrived cross-device prayer reminders (only if account is active!)
-                            val notifiedIds = remember { mutableStateListOf<String>() }
+                            // Start / stop background alert listener service based on account status
+                            LaunchedEffect(uid, userProfile?.activeAccount, notifGranted) {
+                                if (userProfile?.activeAccount == true && notifGranted) {
+                                    SohbaAlertService.start(context)
+                                } else if (userProfile?.activeAccount == false) {
+                                    SohbaAlertService.stop(context)
+                                }
+                            }
+
+                            val alertPrefs = remember(context) {
+                                context.getSharedPreferences("sohba_notified_alerts", Context.MODE_PRIVATE)
+                            }
+
+                            // Notify & show full-screen overlay on newly arrived cross-device prayer reminders (deduped with SohbaAlertService)
                             LaunchedEffect(pendingReminders, userProfile?.activeAccount) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
+                                val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
                                 pendingReminders.forEach { rem ->
-                                    if (rem.id.isNotBlank() && rem.id !in notifiedIds) {
-                                        notifiedIds.add(rem.id)
+                                    val key = "rem_${rem.id}"
+                                    val createdMs = rem.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                                    if (rem.id.isNotBlank() && createdMs >= cutoffMs && !alertPrefs.getBoolean(key, false)) {
+                                        alertPrefs.edit().putBoolean(key, true).apply()
                                         ReminderNotifier.showWakePromptOverlay(
                                             context = context,
-                                            notificationId = 4000 + (rem.id.hashCode() and 0x7FFF),
+                                            notificationId = 4100 + (rem.id.hashCode() and 0x7FFF),
                                             mode = WakePromptActivity.MODE_PRAYER_REMINDER,
                                             docId = rem.id,
                                             senderName = rem.senderName,
@@ -223,52 +244,47 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Notify & show full-screen overlay on newly arrived "Are you awake?" (أنت صاحي؟) pings
-                            val notifiedWakeupIds = remember { mutableStateListOf<String>() }
+                            // Fire NON-STOP full-screen wake alarm on newly arrived wake pings (deduped with SohbaAlertService)
                             LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
+                                val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
                                 pendingWakeupPings.forEach { ping ->
-                                    if (ping.id.isNotBlank() && ping.id !in notifiedWakeupIds) {
-                                        notifiedWakeupIds.add(ping.id)
-                                        ReminderNotifier.showWakePromptOverlay(
+                                    val key = "wake_${ping.id}"
+                                    val createdMs = ping.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                                    if (ping.id.isNotBlank() && createdMs >= cutoffMs && !alertPrefs.getBoolean(key, false)) {
+                                        alertPrefs.edit().putBoolean(key, true).apply()
+                                        WakeAlarmService.start(
                                             context = context,
-                                            notificationId = 5000 + (ping.id.hashCode() and 0x7FFF),
-                                            mode = WakePromptActivity.MODE_WAKE_PING,
                                             docId = ping.id,
                                             senderName = ping.senderName,
-                                            prayerLabel = "الفجر",
-                                            title = "أنت صاحي ولا لأ؟ • ${ping.senderName}",
-                                            message = ping.message
+                                            message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
                                         )
                                     }
                                 }
                             }
 
-                            // Global broadcast alert when another member posts a Fajr wake-up request
+                            // Global broadcast notification when another member posts a Fajr wake-up request (deduped with SohbaAlertService)
                             val globalWakeups by cloudVm.fajrWakeups.collectAsState()
-                            val notifiedGlobalWakeupIds = remember { mutableStateListOf<String>() }
                             LaunchedEffect(globalWakeups, userProfile?.activeAccount) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
                                 val cutoffMs = System.currentTimeMillis() - 15L * 60_000L
                                 globalWakeups.forEach { entry ->
+                                    val key = "fw_${entry.id}"
                                     val entryMs = entry.createdAt?.toDate()?.time ?: 0L
                                     if (
                                         entry.id.isNotBlank() &&
-                                        entry.id !in notifiedGlobalWakeupIds &&
+                                        !alertPrefs.getBoolean(key, false) &&
                                         entry.userId != uid &&
                                         entry.status == "waiting" &&
                                         entryMs >= cutoffMs
                                     ) {
-                                        notifiedGlobalWakeupIds.add(entry.id)
-                                        ReminderNotifier.showWakePromptOverlay(
+                                        alertPrefs.edit().putBoolean(key, true).apply()
+                                        ReminderNotifier.showNotification(
                                             context = context,
-                                            notificationId = 6500 + (entry.id.hashCode() and 0x7FFF),
-                                            mode = WakePromptActivity.MODE_WAKEUP_BROADCAST,
-                                            docId = entry.id,
-                                            senderName = entry.displayName,
-                                            prayerLabel = "الفجر",
+                                            channelId = ReminderNotifier.CHANNEL_PRAYER,
+                                            notificationId = 6600 + (entry.id.hashCode() and 0x7FFF),
                                             title = "${entry.displayName} عايز يصحى للفجر ⏰",
-                                            message = entry.message.ifBlank { "صحّوني عشان صلاة الفجر جزاكم الله خيراً 🤍" }
+                                            body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» لتنبيهه لصلاة الفجر 🤍" }
                                         )
                                     }
                                 }
@@ -304,6 +320,7 @@ class MainActivity : ComponentActivity() {
                                             cloudVm.refreshProfileStatus()
                                         },
                                         onSignOut = {
+                                            SohbaAlertService.stop(context)
                                             scope.launch { CloudAuthHelper.signOutCloud(context) }
                                         }
                                     )
@@ -599,15 +616,49 @@ private fun SohbaRootApp(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     contentWindowInsets = WindowInsets.safeDrawing,
                     topBar = {
+                        val cloudAnnouncements by cloudVm.announcements.collectAsState()
+                        var dismissedAnnId by remember { mutableStateOf<String?>(null) }
+                        val latestAnn = cloudAnnouncements.firstOrNull { it.activeAnnouncement && it.id != dismissedAnnId }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (pendingReminders.isNotEmpty() || pendingWakeupPings.isNotEmpty()) {
+                                    if (pendingReminders.isNotEmpty() || pendingWakeupPings.isNotEmpty() || latestAnn != null) {
                                         Modifier.statusBarsPadding()
                                     } else Modifier
                                 )
                         ) {
+                            AnimatedVisibility(
+                                visible = latestAnn != null && pendingReminders.isEmpty() && pendingWakeupPings.isEmpty(),
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                latestAnn?.let { ann ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        shadowElevation = 3.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(ann.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(ann.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            IconButton(onClick = { dismissedAnnId = ann.id }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "إخفاء الرسالة")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             // Persistent Active Cross-Device Prayer Reminder Banner until recipient taps "أنا صليت"
                             AnimatedVisibility(
                                 visible = pendingReminders.isNotEmpty(),

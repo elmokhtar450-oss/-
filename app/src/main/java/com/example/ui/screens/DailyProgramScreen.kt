@@ -62,10 +62,8 @@ val dailyProgramTabs = listOf(
     DailyProgramTabItem(8, "٩", "سؤالين ديني", "سؤالين ديني يومياً", "اختبر معلوماتك الدينية واكسب نقاط التفاعل", R.drawable.img_prayer_hero, Color(0xFF285843), Icons.Rounded.Quiz),
     DailyProgramTabItem(9, "١٠", "معلومات عامة", "سؤال معلومات عامة اليوم", "ثقافة عامة نافعة تضاف يومياً من الإدارة", R.drawable.img_quran_banner, Color(0xFF1A5A6E), Icons.Rounded.Lightbulb),
     DailyProgramTabItem(10, "١١", "أذكار ٣ مرات", "تذكير الذكر ٣ مرات باليوم", "صباحاً وظهراً ومساءً • سبحان الله والحمد لله ﷺ", R.drawable.img_adhkar_tasbih, Color(0xFF0E6850), Icons.Rounded.Repeat),
-    DailyProgramTabItem(11, "١٢", "مين صاحي؟", "نداء الفجر: مين صاحي؟", "سجّل حضورك قبل الفجر وشجّع صحبة الخير", R.drawable.img_prayer_hero, Color(0xFF172F54), Icons.Rounded.WbTwilight),
-    DailyProgramTabItem(12, "١٣", "بنصحيهم", "إيقاظ الصحبة لصلاة الفجر", "أرسل تنبيه إيقاظ أو شارك نداء الفجر على واتساب", R.drawable.img_daily_card_bg, Color(0xFF6B3F12), Icons.Rounded.AlarmOn),
-    DailyProgramTabItem(13, "١٤", "صليت الفجر؟", "متابعة: هل صليت الفجر؟", "أجب لتسجيل صلاتك وتحفيز باقي الأعضاء", R.drawable.img_quran_banner, Color(0xFF0B5C41), Icons.Rounded.TaskAlt),
-    DailyProgramTabItem(14, "١٥", "مين عايز نصحيه؟", "قائمة طلب إيقاظ الفجر", "اكتب اسمك واختر قبل الفجر بكام دقيقة نصحيك", R.drawable.img_adhkar_tasbih, Color(0xFF2E3B68), Icons.Rounded.NotificationAdd)
+    DailyProgramTabItem(11, "١٢", "بنصحيهم", "إيقاظ الصحبة لصلاة الفجر", "اضغط صحّيه ليشتغل منبه شاشة كاملة على هاتفه فوراً", R.drawable.img_daily_card_bg, Color(0xFF6B3F12), Icons.Rounded.AlarmOn),
+    DailyProgramTabItem(12, "١٣", "مين عايز نصحيه؟", "قائمة طلب إيقاظ الفجر", "اكتب طلبك ليظهر لجميع المستخدمين مع زر صحّيه", R.drawable.img_adhkar_tasbih, Color(0xFF2E3B68), Icons.Rounded.NotificationAdd)
 )
 
 @Composable
@@ -81,6 +79,8 @@ fun DailyProgramScreen(
     val schedule by vm.schedule.collectAsState()
     val dailyPosts by vm.dailyPosts.collectAsState()
     val fajrWakeups by vm.fajrWakeups.collectAsState()
+    val globalWakeups by (cloudVm?.fajrWakeups?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val myUid = cloudVm?.uid.orEmpty()
     val configMap by vm.configMap.collectAsState()
     val requestedTab by vm.requestedDailyTab.collectAsState()
 
@@ -102,7 +102,8 @@ fun DailyProgramScreen(
         } else true
     }
 
-    val activeItem = dailyProgramTabs[selectedTab]
+    val safeSelectedTab = selectedTab.coerceIn(0, dailyProgramTabs.lastIndex)
+    val activeItem = dailyProgramTabs[safeSelectedTab]
     val todayKey = remember { vm.todayKey() }
     val baqarahDoneToday = prefs.baqarahLastTwoReadDate == todayKey
 
@@ -118,7 +119,7 @@ fun DailyProgramScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Horizontal Illustrated Image Tabs (All 15 Items)
+        // Horizontal Illustrated Image Tabs
         LazyRow(
             state = tabListState,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -127,7 +128,7 @@ fun DailyProgramScreen(
             items(dailyProgramTabs, key = { "dtab_${it.index}" }) { tab ->
                 IllustratedTabCard(
                     item = tab,
-                    selected = selectedTab == tab.index,
+                    selected = safeSelectedTab == tab.index,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         selectedTab = tab.index
@@ -143,18 +144,18 @@ fun DailyProgramScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item(key = "hero_${activeItem.index}") {
+                val waitingGlobalCount = globalWakeups.count { it.status == "waiting" }
                 val badge = when (activeItem.index) {
                     2 -> if (baqarahDoneToday) "قرأتها اليوم ✓" else "لم تُقرأ بعد"
                     6 -> "${prefs.fridaySalawatCount} صلاة"
-                    11 -> "${fajrWakeups.count { it.isAwakeNow }} صاحي"
-                    13 -> "${fajrWakeups.count { it.prayedFajr }} صلى"
-                    14 -> "${fajrWakeups.count { it.wantsWakeup }} ينتظر"
+                    11 -> "$waitingGlobalCount ينتظر"
+                    12 -> "${globalWakeups.size} طلب"
                     else -> null
                 }
                 DailyHeroHeader(item = activeItem, badgeText = badge)
             }
 
-            if (!notifGranted && activeItem.index in listOf(0, 5, 6, 10, 12, 14)) {
+            if (!notifGranted && activeItem.index in listOf(0, 5, 6, 10, 11, 12)) {
                 item(key = "notif_warn") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -178,7 +179,7 @@ fun DailyProgramScreen(
                 }
             }
 
-            when (selectedTab) {
+            when (safeSelectedTab) {
                 // 1: Pre-prayer reminders
                 0 -> {
                     item(key = "pre_prayer_card") {
@@ -610,44 +611,15 @@ fun DailyProgramScreen(
                     }
                 }
 
-                // 12: Before Fajr - Who is awake?
+                // 12: Waking them up (Global live list — tapping صحّيه fires non-stop urgent alarm!)
                 11 -> {
-                    item(key = "fajr_awake_btn") {
-                        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("مين صاحي عشان صلاة الفجر؟ 🌅", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Button(
-                                    onClick = { vm.checkInFajrAwake() },
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("fajr_im_awake_button")
-                                ) {
-                                    Icon(Icons.Rounded.WbTwilight, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("أنا صاحي الحمد لله 🤍")
-                                }
-                            }
-                        }
-                    }
-                    items(fajrWakeups.filter { it.isAwakeNow }, key = { "awake_${it.id}" }) { entry ->
-                        Surface(shape = RoundedCornerShape(16.dp), color = MosqueEmerald.copy(alpha = 0.1f), modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MosqueEmerald)
-                                Spacer(Modifier.width(10.dp))
-                                Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                PillTag(if (entry.prayedFajr) "صلّى الفجر ✓" else "صاحي الآن", containerColor = MosqueEmerald, contentColor = Color.White)
-                            }
-                        }
-                    }
-                }
-
-                // 13: Waking them up
-                12 -> {
-                    val wakeMsg = configMap["fajr_wakeup_msg"] ?: "صباح الخير والنور يا صحبة الخير 🤍 مين صاحي عشان صلاة الفجر؟ يلا نتوضأ ونلحق صلاة الجماعة!"
+                    val wakeMsg = configMap["fajr_wakeup_msg"] ?: "صباح الخير والنور يا صحبة الخير 🤍 يلا نتوضأ ونلحق صلاة الفجر!"
+                    val waitingGlobal = globalWakeups.filter { it.status == "waiting" }
                     item(key = "wakeup_share_card") {
                         SacredTextCard(
                             badge = "رسالة إيقاظ الفجر الجاهزة",
                             arabicText = wakeMsg,
-                            footnote = "قال رسول الله ﷺ: «بَشِّرِ الْمَشَّائِينَ فِي الظُّلَمِ إِلَى الْمَسَاجِدِ بِالنُّورِ التَّامِّ يَوْمَ الْقِيَامَةِ»"
+                            footnote = "عند ضغط زر «صحّيه الآن» سيشتغل منبه شاشة كاملة على هاتف العضو بصوت «يلا قوم اصحى» ولا يتوقف حتى يضغط «صحيت»!"
                         )
                     }
                     item(key = "wakeup_share_btns") {
@@ -655,78 +627,118 @@ fun DailyProgramScreen(
                             shareTitle = "نداء إيقاظ الفجر",
                             shareBody = wakeMsg,
                             onCopied = { vm.showToast("تم نسخ رسالة إيقاظ الفجر") },
-                            primaryLabel = "إرسال نداء إيقاظ الآن",
-                            primaryIcon = Icons.Rounded.Campaign,
-                            onPrimary = {
-                                vm.scheduleSpecificReminder(1420, 1, "⏰ نداء الفجر • يلا نصحي!", wakeMsg, "تم إرسال تنبيه إيقاظ الفجر")
-                            }
+                            primaryLabel = "اكتب طلب إيقاظ لي",
+                            primaryIcon = Icons.Rounded.NotificationAdd,
+                            onPrimary = { selectedTab = 12 }
                         )
                     }
-                    items(fajrWakeups, key = { "nudge_${it.id}" }) { entry ->
-                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(if (entry.isAwakeNow) "صاحي حالياً" else "محتاج تصحيه قبل ${entry.minutesBefore} د", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (waitingGlobal.isNotEmpty()) {
+                        item(key = "global_wake_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "كل من طلب إيقاظه لصلاة الفجر (${waitingGlobal.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                PillTag("مباشر للجميع", containerColor = MosqueEmerald, contentColor = Color.White)
+                            }
+                        }
+                        items(waitingGlobal, key = { "gwake_${it.id}" }) { entry ->
+                            val isMine = entry.userId == myUid
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isMine) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.surfaceContainerLowest,
+                                tonalElevation = 1.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(42.dp).clip(CircleShape).background(Color(0xFF8A4B0E).copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.AlarmOn, contentDescription = null, tint = Color(0xFF8A4B0E))
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(entry.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                        if (entry.governorate.isNotBlank()) {
+                                            Text(entry.governorate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        Text(
+                                            entry.message.ifBlank { "محتاج صحبة الخير تصحيني لصلاة الفجر 🤍" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isMine) {
+                                        PillTag("طلبك أنت")
+                                    } else {
+                                        Button(
+                                            onClick = {
+                                                cloudVm?.sendUrgentWakeupAlarm(
+                                                    receiverUid = entry.userId,
+                                                    receiverName = entry.displayName,
+                                                    customMessage = "يلا قوم اصحى لصلاة الفجر! ${entry.displayName} طلب نصحّيه ⏰"
+                                                )
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB33A14), contentColor = Color.White),
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("wake_member_btn_${entry.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.AlarmOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("صحّيه الآن", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
-                                Button(onClick = { vm.sendFajrWakeupNudge(entry) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("صحّيه")
+                            }
+                        }
+                    } else {
+                        item(key = "global_wake_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "لا يوجد طلبات إيقاظ حالياً — افتح بند «مين عايز نصحيه؟» ليظهر طلبك عند جميع المستخدمين فوراً 🤍",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (fajrWakeups.isNotEmpty() && waitingGlobal.isEmpty()) {
+                        items(fajrWakeups, key = { "nudge_local_${it.id}" }) { entry ->
+                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text("محلي • قبل الفجر بـ ${entry.minutesBefore} د", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Button(onClick = { vm.sendFajrWakeupNudge(entry) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("صحّيه")
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // 14: Asking "Did you pray Fajr?"
-                13 -> {
-                    item(key = "did_you_pray_card") {
-                        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) {
-                            Column(modifier = Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("هل صليت الفجر اليوم؟ 🤍", fontFamily = ArefRuqaaFontFamily, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                val prayedCount = fajrWakeups.count { it.prayedFajr }
-                                Text("$prayedCount من ${fajrWakeups.size} سجّلوا إتمام صلاة الفجر اليوم", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Button(
-                                    onClick = { vm.checkInFajrPrayed() },
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("fajr_i_prayed_button")
-                                ) {
-                                    Icon(Icons.Rounded.TaskAlt, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("الحمد لله، صليت الفجر (+15 نقطة)")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        ShareHelper.shareText(context, "صليت الفجر؟", "صليت الفجر ولا لسه يا بطل؟ 🤍 قوم بسرعة قبل ما تطلع الشمس — ركعتا الفجر خير من الدنيا وما فيها!")
-                                    },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("مشاركة سؤال «صليت الفجر؟» في الجروب")
-                                }
-                            }
-                        }
-                    }
-                    items(fajrWakeups, key = { "prayed_${it.id}" }) { entry ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (entry.prayedFajr) MosqueEmerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth().clickable { vm.toggleFajrEntryPrayed(entry) }
-                        ) {
-                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(if (entry.prayedFajr) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, contentDescription = null, tint = if (entry.prayedFajr) MosqueEmerald else MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(Modifier.width(10.dp))
-                                Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Text(if (entry.prayedFajr) "صلّى ✓" else "لسه", style = MaterialTheme.typography.labelLarge, color = if (entry.prayedFajr) MosqueEmerald else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-
-                // 15: Who wants us to wake them up for Fajr?
-                14 -> {
+                // 13: Who wants us to wake them up for Fajr? (Global broadcast visible to ALL users)
+                12 -> {
                     item(key = "wakeup_signup_form") {
                         val isFemale = prefs.gender == "female"
                         var personName by remember {
@@ -740,6 +752,11 @@ fun DailyProgramScreen(
                         Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("عايزنا نصحيك لصلاة الفجر؟", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "طلبك سيظهر فوراً لكل مستخدمي التطبيق في بند «بنصحيهم» مع إشعار فوري لهم 🤍",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 if (isFemale) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
@@ -786,25 +803,58 @@ fun DailyProgramScreen(
                                 ) {
                                     Icon(Icons.Rounded.AlarmAdd, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("سجّلني وأبلغ الصحبة واضبط المنبه")
+                                    Text("سجّلني وأبلغ الجميع فوراً")
                                 }
                             }
                         }
                     }
-                    items(fajrWakeups.filter { it.wantsWakeup }, key = { "want_${it.id}" }) { entry ->
-                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("يحتاج تصحية قبل الفجر بـ ${entry.minutesBefore} دقيقة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { vm.sendFajrWakeupNudge(entry) }) {
-                                    Icon(Icons.Rounded.NotificationsActive, contentDescription = "تصحيه", tint = MaterialTheme.colorScheme.primary)
-                                }
-                                IconButton(onClick = { vm.deleteFajrEntry(entry) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
+                    if (globalWakeups.isNotEmpty()) {
+                        item(key = "want_global_header") {
+                            Text(
+                                "قائمة كل من طلب إيقاظه الآن (${globalWakeups.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(globalWakeups, key = { "want_global_${it.id}" }) { entry ->
+                            val isMine = entry.userId == myUid
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            entry.message.ifBlank { "يحتاج تصحية لصلاة الفجر 🤍" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!isMine) {
+                                        FilledTonalIconButton(
+                                            onClick = {
+                                                cloudVm?.sendUrgentWakeupAlarm(
+                                                    receiverUid = entry.userId,
+                                                    receiverName = entry.displayName,
+                                                    customMessage = "يلا قوم اصحى لصلاة الفجر! ⏰"
+                                                )
+                                            }
+                                        ) {
+                                            Icon(Icons.Rounded.AlarmOn, contentDescription = "صحّيه الآن", tint = Color(0xFFB33A14))
+                                        }
+                                    } else {
+                                        IconButton(onClick = { cloudVm?.deleteFajrWakeup(entry.id) }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف طلبي", tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
                                 }
                             }
                         }

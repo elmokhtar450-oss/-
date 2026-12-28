@@ -533,11 +533,48 @@ class CloudSyncViewModel(
         val safeName = prof.publicDisplayLabel()
         viewModelScope.launch {
             val res = repo.postFajrWakeup(uid, safeName, prof.governorate, message, status)
-            _feedbackMessage.value = if (res.isSuccess) "تم نشر نداء الفجر للجميع 🤍" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+            _feedbackMessage.value = if (res.isSuccess) "تم نشر طلب إيقاظك لجميع المستخدمين 🤍" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }
 
-    fun sendWakeupPing(receiver: CloudSohbaMember, message: String = "أنت صاحي ولا لأ عشان صلاة الفجر؟ 🤍") {
+    fun deleteFajrWakeup(entryId: String) {
+        if (entryId.isBlank()) return
+        viewModelScope.launch {
+            val res = repo.deleteFajrWakeup(entryId)
+            _feedbackMessage.value = if (res.isSuccess) "تم حذف طلبك من قائمة الإيقاظ" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun sendUrgentWakeupAlarm(
+        receiverUid: String,
+        receiverName: String,
+        customMessage: String = ""
+    ) {
+        if (receiverUid.isBlank()) return
+        if (receiverUid == uid) {
+            _feedbackMessage.value = "لا يمكنك إرسال منبه لنفسك"
+            return
+        }
+        val myName = myPublicLabel()
+        val msg = customMessage.ifBlank { "يلا قوم اصحى! $myName بيصحّيك لصلاة الفجر ⏰" }
+        viewModelScope.launch {
+            val res = repo.sendWakeupPing(
+                senderUid = uid,
+                senderName = myName,
+                receiverUid = receiverUid,
+                receiverName = receiverName.ifBlank { "عضو الصحبة" },
+                message = msg
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم تشغيل منبه «يلا قوم اصحى» على هاتف $receiverName فوراً 🔔"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun sendWakeupPing(
+        receiver: CloudSohbaMember,
+        message: String = "يلا قوم اصحى! أنت صاحي ولا لأ عشان صلاة الفجر؟ ⏰"
+    ) {
         val myName = myPublicLabel()
         val receiverLabel = receiver.publicDisplayLabel()
         viewModelScope.launch {
@@ -549,7 +586,7 @@ class CloudSyncViewModel(
                 message = message
             )
             _feedbackMessage.value = if (res.isSuccess) {
-                "تم إرسال سؤال «أنت صاحي؟» إلى $receiverLabel — بانتظار رده!"
+                "تم إرسال منبه «يلا قوم اصحى» إلى $receiverLabel 🔔"
             } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }

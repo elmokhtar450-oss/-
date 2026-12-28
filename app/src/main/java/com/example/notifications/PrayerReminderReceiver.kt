@@ -23,6 +23,8 @@ object ReminderNotifier {
     const val CHANNEL_PRAYER = "sohba_prayer_channel"
     const val CHANNEL_ADHAN = "sohba_adhan_overlay_channel"
     const val CHANNEL_WAKE_PROMPT = "sohba_wake_prompt_channel"
+    const val CHANNEL_WAKE_ALARM = "sohba_wake_alarm_channel"
+    const val CHANNEL_BG_SYNC = "sohba_bg_sync_channel"
     const val CHANNEL_SOHBA = "sohba_social_channel"
 
     const val REQ_HALF_HOUR_DHIKR = 7100
@@ -91,6 +93,29 @@ object ReminderNotifier {
                         .build()
                 )
             }
+            val wakeAlarmChannel = NotificationChannel(
+                CHANNEL_WAKE_ALARM,
+                "منبه إيقاظ الفجر العاجل (شاشة كاملة)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "إيقاظ فوري بشاشة كاملة وصوت مستمر عند ضغط أحد الأعضاء على زر صحّيه"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 700, 350, 700, 350)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
+                // Alarm tone + Arabic TTS are managed by WakeAlarmService to avoid double audio
+                setSound(null, null)
+            }
+            val bgSyncChannel = NotificationChannel(
+                CHANNEL_BG_SYNC,
+                "الاستماع للتذكيرات في الخلفية",
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                description = "إشعار هادئ لإبقاء تذكيرات الصحبة ونداء الفجر وإشعارات الإدارة نشطة"
+                enableVibration(false)
+                setSound(null, null)
+                setShowBadge(false)
+            }
             val sohbaChannel = NotificationChannel(
                 CHANNEL_SOHBA,
                 context.getString(R.string.sohba_channel_name),
@@ -102,6 +127,8 @@ object ReminderNotifier {
             manager.createNotificationChannel(prayerChannel)
             manager.createNotificationChannel(adhanChannel)
             manager.createNotificationChannel(wakeChannel)
+            manager.createNotificationChannel(wakeAlarmChannel)
+            manager.createNotificationChannel(bgSyncChannel)
             manager.createNotificationChannel(sohbaChannel)
         }
     }

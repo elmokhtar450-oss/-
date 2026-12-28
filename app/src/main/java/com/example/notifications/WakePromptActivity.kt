@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -68,15 +69,20 @@ class WakePromptActivity : ComponentActivity() {
             val cloudRepo = remember { CloudRepository.getInstance(applicationContext) }
 
             SohbaTheme {
+                BackHandler(enabled = mode == MODE_URGENT_ALARM) {
+                    // Alarm must NOT stop until user explicitly taps "صحيت" or "صلّيت الفجر"
+                }
                 WakePromptContent(
                     mode = mode,
                     senderName = senderName,
                     prayerLabel = prayerLabel,
                     message = message,
                     onReply = { status ->
+                        // Stop the looping alarm sound, vibration, and TTS immediately
+                        WakeAlarmService.stop(this@WakePromptActivity)
                         scope.launch {
                             when (mode) {
-                                MODE_WAKE_PING -> if (docId.isNotBlank()) {
+                                MODE_URGENT_ALARM, MODE_WAKE_PING -> if (docId.isNotBlank()) {
                                     cloudRepo.replyWakeupPing(docId, status)
                                 }
                                 MODE_PRAYER_REMINDER -> if (docId.isNotBlank() && status == "prayed") {
@@ -86,7 +92,12 @@ class WakePromptActivity : ComponentActivity() {
                             finish()
                         }
                     },
-                    onDismiss = { finish() }
+                    onDismiss = {
+                        if (mode != MODE_URGENT_ALARM) {
+                            WakeAlarmService.stop(this@WakePromptActivity)
+                            finish()
+                        }
+                    }
                 )
             }
         }
@@ -117,6 +128,7 @@ class WakePromptActivity : ComponentActivity() {
         const val EXTRA_MESSAGE = "message"
 
         const val MODE_WAKE_PING = "wake_ping"
+        const val MODE_URGENT_ALARM = "urgent_alarm"
         const val MODE_PRAYER_REMINDER = "prayer_reminder"
         const val MODE_WAKEUP_BROADCAST = "wakeup_broadcast"
 
@@ -160,6 +172,11 @@ private fun WakePromptContent(
     )
 
     val (badgeText, headline, icon) = when (mode) {
+        WakePromptActivity.MODE_URGENT_ALARM -> Triple(
+            "منبه إيقاظ عاجل • لا يتوقف إلا بعد الرد",
+            "يلا قوم اصحى!",
+            Icons.Rounded.AlarmOn
+        )
         WakePromptActivity.MODE_PRAYER_REMINDER -> Triple(
             "تذكير صلاة من الصحبة",
             "قوم يلا صلِّ $prayerLabel 🤍",
@@ -171,13 +188,16 @@ private fun WakePromptContent(
             Icons.Rounded.AlarmOn
         )
         else -> Triple(
-            "مين صاحي؟ • نداء مباشر",
+            "أنت صاحي؟ • نداء مباشر",
             "أنت صاحي ولا لأ؟",
             Icons.Rounded.WbTwilight
         )
     }
 
     val gradientColors = when (mode) {
+        WakePromptActivity.MODE_URGENT_ALARM -> listOf(
+            Color(0xFF3A0A0A), Color(0xFF6B1E0E), Color(0xFF9E5A10), Color(0xFF230606)
+        )
         WakePromptActivity.MODE_PRAYER_REMINDER -> listOf(
             Color(0xFF06251D), Color(0xFF0A4939), Color(0xFF10624C), Color(0xFF041D16)
         )
@@ -286,6 +306,39 @@ private fun WakePromptContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (mode) {
+                    WakePromptActivity.MODE_URGENT_ALARM -> {
+                        Button(
+                            onClick = { onReply("awake") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFF2C96B),
+                                contentColor = Color(0xFF281200)
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("urgent_alarm_awake_btn")
+                        ) {
+                            Icon(Icons.Rounded.WbSunny, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("صحيت خلاص ☀️ (إيقاف المنبه)", fontFamily = TajawalFontFamily, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Button(
+                            onClick = { onReply("prayed") },
+                            colors = ButtonDefaults.buttonColors(containerColor = MosqueEmerald, contentColor = Color.White),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("urgent_alarm_prayed_btn")
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("صلّيت الفجر ✓ (إيقاف المنبه)", fontFamily = TajawalFontFamily, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Text(
+                            text = "المنبه لن يتوقف حتى تضغط «صحيت خلاص» أو «صلّيت الفجر»",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 12.sp,
+                            color = Color(0xFFFCE6B5).copy(alpha = 0.9f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        )
+                    }
                     WakePromptActivity.MODE_WAKE_PING -> {
                         Button(
                             onClick = { onReply("awake") },

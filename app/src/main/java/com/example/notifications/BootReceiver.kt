@@ -9,6 +9,8 @@ import com.example.data.model.CalculationMethod
 import com.example.data.model.CityPresets
 import com.example.data.model.PrayerType
 import com.example.util.PrayerTimesCalculator
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -102,6 +104,9 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 if (p.halfHourDhikrEnabled) {
                     ReminderNotifier.scheduleHalfHourDhikr(context)
+                }
+                if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                    SohbaAlertService.start(context)
                 }
             } finally {
                 pendingResult.finish()
