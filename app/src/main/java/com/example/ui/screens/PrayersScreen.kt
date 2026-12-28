@@ -81,6 +81,8 @@ fun PrayersScreen(
     val refreshTick by vm.refreshTick.collectAsState()
     val todayDateKey by vm.todayDateKey.collectAsState()
     val tick by vm.tick.collectAsState()
+    val isAdhanCached by vm.isAdhanCached.collectAsState()
+    val isCachingAdhan by vm.isCachingAdhan.collectAsState()
 
     val appTitle = configMap["app_title"] ?: "الصحبة الصالحة"
     val tasksTitle = configMap["tasks_title"] ?: "مهام الصحبة اليومية"
@@ -479,6 +481,37 @@ fun PrayersScreen(
                             Column {
                                 Text("الأذان التلقائي بملء الشاشة", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                 Text("يظهر فوق القفل وأي تطبيق عند دخول الوقت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isAdhanCached) MosqueEmerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = when {
+                                    isCachingAdhan -> "جارٍ حفظ صوت المؤذن على الجهاز..."
+                                    isAdhanCached -> "✓ صوت المؤذن محفوظ على الجهاز (تشغيل فوري بدون تأخير)"
+                                    else -> "الصوت غير محفوظ بعد — اضغط تحميل لضمان تشغيل فوري"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAdhanCached) MosqueEmerald else MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!isAdhanCached && !isCachingAdhan) {
+                                TextButton(
+                                    onClick = { vm.downloadSelectedMuadhinNow() },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("تحميل الآن") }
+                            } else if (isCachingAdhan) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             }
                         }
                     }

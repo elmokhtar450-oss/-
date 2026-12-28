@@ -77,7 +77,8 @@ class BootReceiver : BroadcastReceiver() {
                             prayerTimeText = formatted,
                             muadhinName = muadhin.nameAr,
                             adhanUrl = muadhin.sampleUrl,
-                            fallbackUrl = fallback
+                            fallbackUrl = fallback,
+                            muadhinId = muadhin.id
                         )
                         // Post-prayer adhkar (+10 min)
                         ReminderNotifier.schedulePrayerReminder(

@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -22,6 +23,7 @@ import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -31,7 +33,8 @@ import java.util.Locale
  * synchronized with the full-screen overlay (no 30-60s network buffer hang!).
  */
 object AdhanCacheHelper {
-    private const val MIN_VALID_BYTES = 12_000L
+    private const val MIN_VALID_BYTES = 15_000L
+    const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) SohbaSaliha/1.0"
 
     fun getCachedFile(context: Context, muadhinId: String): File {
         val safeId = muadhinId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "default" }
@@ -56,6 +59,7 @@ object AdhanCacheHelper {
             primaryUrl,
             fallbackUrl,
             "https://cdn.aladhan.com/audio/adhans/a1.mp3",
+            "https://cdn.aladhan.com/audio/adhans/a4.mp3",
             "https://cdn.aladhan.com/audio/adhans/a2.mp3"
         ).distinct()
 
@@ -64,12 +68,16 @@ object AdhanCacheHelper {
             val ok = runCatching {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6_000
-                    readTimeout = 10_000
+                    readTimeout = 12_000
                     instanceFollowRedirects = true
                     requestMethod = "GET"
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Accept", "audio/mpeg, audio/*;q=0.9, */*;q=0.5")
                 }
                 conn.connect()
-                if (conn.responseCode in 200..299) {
+                val contentType = conn.contentType.orEmpty().lowercase()
+                val isHtml = contentType.contains("text/html") || contentType.contains("application/json")
+                if (conn.responseCode in 200..299 && !isHtml) {
                     conn.inputStream.use { input ->
                         tmp.outputStream().use { output ->
                             input.copyTo(output)
@@ -153,25 +161,28 @@ class AdhanPlayerService : Service() {
             "https://cdn.aladhan.com/audio/adhans/a2.mp3"
         ).distinct()
 
-        if (cachedFile.exists() && cachedFile.length() >= 12_000L) {
+        if (cachedFile.exists() && cachedFile.length() >= 15_000L) {
             playLocalFileImmediately(cachedFile, urls, prayerLabel)
         } else {
-            // Stream with strict 4s watchdog so audio NEVER hangs for a minute!
+            // Stream with strict 2s watchdog so audio NEVER lags behind the overlay!
             startPrepareWatchdog(prayerLabel)
             playAdhanAttempt(urls, index = 0, prayerLabel = prayerLabel)
-            // Cache in background so future Adhan triggers play at 0ms delay
+            // Cache in background with proper headers so future Adhan triggers play at 0ms delay
             Thread {
                 runCatching {
                     val conn = (URL(primaryUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 6_000
-                        readTimeout = 10_000
+                        readTimeout = 12_000
                         instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", AdhanCacheHelper.USER_AGENT)
+                        setRequestProperty("Accept", "audio/mpeg, audio/*;q=0.9")
                     }
                     conn.connect()
-                    if (conn.responseCode in 200..299) {
+                    val ct = conn.contentType.orEmpty().lowercase()
+                    if (conn.responseCode in 200..299 && !ct.contains("text/html")) {
                         val tmp = File(filesDir, "${cachedFile.name}.tmp")
                         conn.inputStream.use { inp -> tmp.outputStream().use { out -> inp.copyTo(out) } }
-                        if (tmp.length() >= 12_000L) {
+                        if (tmp.length() >= 15_000L) {
                             if (cachedFile.exists()) cachedFile.delete()
                             tmp.renameTo(cachedFile)
                         } else tmp.delete()
@@ -200,7 +211,7 @@ class AdhanPlayerService : Service() {
             }
         }
         prepareWatchdog = runnable
-        mainHandler.postDelayed(runnable, 4_000L)
+        mainHandler.postDelayed(runnable, 2_000L)
     }
 
     private fun cancelWatchdog() {
@@ -219,7 +230,10 @@ class AdhanPlayerService : Service() {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(file.absolutePath)
+                // Use FileDescriptor for rock-solid local playback across all Android versions
+                FileInputStream(file).use { fis ->
+                    setDataSource(fis.fd)
+                }
                 setOnCompletionListener { stopAdhanAndSelf() }
                 setOnErrorListener { _, _, _ ->
                     if (!fallbackActivated) {
@@ -295,7 +309,11 @@ class AdhanPlayerService : Service() {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(url)
+                setDataSource(
+                    applicationContext,
+                    Uri.parse(url),
+                    mapOf("User-Agent" to AdhanCacheHelper.USER_AGENT)
+                )
                 setOnPreparedListener { player ->
                     if (fallbackActivated) {
                         runCatching { player.release() }

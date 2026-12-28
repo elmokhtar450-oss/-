@@ -139,6 +139,12 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     private val _refreshTick = MutableStateFlow(0)
     val refreshTick: StateFlow<Int> = _refreshTick.asStateFlow()
 
+    private val _isAdhanCached = MutableStateFlow(false)
+    val isAdhanCached: StateFlow<Boolean> = _isAdhanCached.asStateFlow()
+
+    private val _isCachingAdhan = MutableStateFlow(false)
+    val isCachingAdhan: StateFlow<Boolean> = _isCachingAdhan.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -224,7 +230,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun precacheMuadhinAudio(muadhinId: String) {
+    private fun precacheMuadhinAudio(muadhinId: String, notifyResult: Boolean = false) {
         val muadhin = SeedData.muadhins.firstOrNull { it.id == muadhinId }
             ?: SeedData.muadhins.first()
         val fallback = if (muadhin.id == "makkah") {
@@ -232,9 +238,24 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             "https://cdn.aladhan.com/audio/adhans/a1.mp3"
         }
+        _isAdhanCached.value = AdhanCacheHelper.hasValidCache(app, muadhin.id)
         viewModelScope.launch {
-            AdhanCacheHelper.precache(app, muadhin.id, muadhin.sampleUrl, fallback)
+            _isCachingAdhan.value = true
+            val ok = AdhanCacheHelper.precache(app, muadhin.id, muadhin.sampleUrl, fallback)
+            _isCachingAdhan.value = false
+            _isAdhanCached.value = ok || AdhanCacheHelper.hasValidCache(app, muadhin.id)
+            if (notifyResult) {
+                _toastMessage.value = if (_isAdhanCached.value) {
+                    "✓ تم حفظ صوت ${muadhin.nameAr} على الجهاز للتشغيل الفوري بدون تأخير"
+                } else {
+                    "تعذر تحميل الصوت الآن — تأكد من الإنترنت وأعد المحاولة"
+                }
+            }
         }
+    }
+
+    fun downloadSelectedMuadhinNow() {
+        precacheMuadhinAudio(prefs.value.selectedMuadhinId, notifyResult = true)
     }
 
     fun refreshAppData(onExtraRefresh: () -> Unit = {}) {

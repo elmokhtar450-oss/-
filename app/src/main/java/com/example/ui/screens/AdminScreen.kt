@@ -52,8 +52,11 @@ fun AdminScreen(
     val fajrWakeups by vm.fajrWakeups.collectAsState()
 
     val cloudUsers by (cloudVm?.adminUsers?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudUsersError by (cloudVm?.adminUsersError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
+    val cloudUsersLoading by (cloudVm?.adminUsersLoading?.collectAsState() ?: remember { mutableStateOf(false) })
     val cloudDir by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
+    val currentGoogleEmail = cloudVm?.userEmail.orEmpty()
 
     val allQuestions by vm.allQuestions.collectAsState()
     val accessLevel by vm.adminAccessLevel.collectAsState()
@@ -464,38 +467,126 @@ fun AdminScreen(
                     }
                 }
 
-                // Full Accounts Control
+                // Full Global Accounts Control (NO useless local dummy accounts!)
                 5 -> {
-                    var currentXpEdit by remember(prefs.totalXp) { mutableStateOf(prefs.totalXp.toString()) }
+                    var searchQuery by remember { mutableStateOf("") }
+                    LaunchedEffect(cloudVm, isLiveCloudAdmin) {
+                        if (isLiveCloudAdmin && cloudUsers.isEmpty()) {
+                            cloudVm?.reloadAdminUsers()
+                        }
+                    }
+                    val filteredUsers = remember(cloudUsers, searchQuery) {
+                        val q = searchQuery.trim().lowercase()
+                        if (q.isEmpty()) cloudUsers
+                        else cloudUsers.filter { u ->
+                            val genderAr = if (u.gender == "female") "أنثى بنت" else "ذكر ولد"
+                            u.displayName.lowercase().contains(q) ||
+                                u.email.lowercase().contains(q) ||
+                                u.fullPhone.lowercase().contains(q) ||
+                                u.governorate.lowercase().contains(q) ||
+                                u.country.lowercase().contains(q) ||
+                                genderAr.contains(q)
+                        }
+                    }
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item {
-                            Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))) {
+                        item(key = "global_accounts_toolbar") {
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                            ) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("الحساب النشط على الجهاز: ${prefs.userName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedTextField(
-                                            value = currentXpEdit,
-                                            onValueChange = { currentXpEdit = it.filter { c -> c.isDigit() } },
-                                            label = { Text("تعديل النقاط") },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Button(onClick = { vm.adminSetCurrentUserXp(currentXpEdit.toIntOrNull() ?: prefs.totalXp) }, modifier = Modifier.heightIn(min = 52.dp)) {
-                                            Text("تحديث")
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "الحسابات العالمية المسجلة (${cloudUsers.size})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            val bannedCount = cloudUsers.count { !it.activeAccount }
+                                            Text(
+                                                "المحظورون حالياً: $bannedCount • البيانات الكاملة خاصة بالإدارة فقط",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
+                                        FilledTonalIconButton(
+                                            onClick = { cloudVm?.reloadAdminUsers() },
+                                            modifier = Modifier.testTag("admin_reload_users_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = "تحديث الحسابات العالمية")
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        placeholder = { Text("ابحث بالاسم، الإيميل، الرقم، المحافظة، أو أنثى/ذكر") },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("admin_users_search")
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isLiveCloudAdmin) {
+                            item(key = "cloud_admin_auth_notice") {
+                                Card(
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                            Text("لازم تسجل بحساب جوجل المعتمد للمطور", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.error)
+                                        }
+                                        Text(
+                                            "الحساب الحالي على الجهاز: ${currentGoogleEmail.ifBlank { "غير مسجل بحساب Google" }}\nعشان تظهرلك كل الحسابات العالمية بمعلوماتها الكاملة وتقدر تحظر أو تفك الحظر، ادخل بالتطبيق بحساب Google المعتمد:\nelmokhtar450@gmail.com",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
                                     }
                                 }
                             }
                         }
-                        if (cloudUsers.isNotEmpty()) {
-                            item(key = "world_users_hdr") {
-                                val bannedCount = cloudUsers.count { !it.activeAccount }
-                                SectionHeader(
-                                    title = "جميع الحسابات المسجلة (${cloudUsers.size})",
-                                    subtitle = "البيانات الكاملة خاصة بالإدارة فقط • المحظورون: $bannedCount"
-                                )
+
+                        if (cloudUsersLoading) {
+                            item(key = "cloud_users_loading") {
+                                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CircularProgressIndicator()
+                                        Text("جارٍ تحميل الحسابات العالمية...", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
-                            items(cloudUsers, key = { "world_u_${it.userId}" }) { u ->
+                        }
+
+                        if (!cloudUsersError.isNullOrBlank() && isLiveCloudAdmin) {
+                            item(key = "cloud_users_error") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(cloudUsersError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { cloudVm?.reloadAdminUsers() }) { Text("إعادة المحاولة") }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filteredUsers.isNotEmpty()) {
+                            items(filteredUsers, key = { "world_u_${it.userId.ifBlank { it.id }}" }) { u ->
+                                val targetUid = u.userId.ifBlank { u.id }
                                 val isFemale = u.gender == "female"
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
@@ -551,11 +642,11 @@ fun AdminScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             TextButton(
-                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, u.xp + 50) },
+                                                onClick = { cloudVm?.adminUpdateMemberXp(targetUid, u.xp + 50) },
                                                 modifier = Modifier.heightIn(min = 48.dp)
                                             ) { Text("+50 نقطة") }
                                             TextButton(
-                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, (u.xp - 20).coerceAtLeast(0)) },
+                                                onClick = { cloudVm?.adminUpdateMemberXp(targetUid, (u.xp - 20).coerceAtLeast(0)) },
                                                 modifier = Modifier.heightIn(min = 48.dp)
                                             ) { Text("-20 نقطة") }
                                         }
@@ -574,7 +665,7 @@ fun AdminScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp)
-                                                    .testTag("admin_ban_${u.userId}")
+                                                    .testTag("admin_ban_$targetUid")
                                             ) {
                                                 Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
@@ -591,7 +682,7 @@ fun AdminScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp)
-                                                    .testTag("admin_unban_${u.userId}")
+                                                    .testTag("admin_unban_$targetUid")
                                             ) {
                                                 Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
@@ -601,51 +692,92 @@ fun AdminScreen(
                                     }
                                 }
                             }
-                        } else if (cloudDir.isNotEmpty()) {
+                        } else if (!cloudUsersLoading && cloudDir.isNotEmpty()) {
                             item(key = "world_dir_hdr") {
-                                SectionHeader(title = "أعضاء الصحبة حول العالم (${cloudDir.size})")
+                                SectionHeader(
+                                    title = "أعضاء الصحبة حول العالم (${cloudDir.size})",
+                                    subtitle = if (isLiveCloudAdmin) "جارٍ انتظار البيانات الكاملة — يمكنك الحظر من هنا مباشرة" else "معروض كدليل عام فقط لعدم تسجيل دخولك بحساب المطور"
+                                )
                             }
                             items(cloudDir, key = { "world_d_${it.userId}" }) { m ->
                                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(m.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                            Text("${m.maskedPhoneDisplay()} • ${m.governorate}، ${m.country}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(m.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Text("${m.maskedPhoneDisplay()} • ${m.governorate}، ${m.country}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            PillTag("${m.xp} نقطة")
                                         }
-                                        PillTag("${m.xp} نقطة")
+                                        if (isLiveCloudAdmin) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        pendingBanUser = CloudUserProfile(
+                                                            id = m.userId,
+                                                            userId = m.userId,
+                                                            displayName = m.displayName,
+                                                            fullPhone = m.phonePrefix4,
+                                                            country = m.country,
+                                                            governorate = m.governorate,
+                                                            xp = m.xp,
+                                                            streakDays = m.streakDays,
+                                                            activeAccount = m.activeAccount,
+                                                            gender = m.gender
+                                                        )
+                                                    },
+                                                    enabled = m.activeAccount,
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.error,
+                                                        contentColor = MaterialTheme.colorScheme.onError
+                                                    ),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("حظر وحذف", maxLines = 1)
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        cloudVm?.adminRestoreAccount(
+                                                            CloudUserProfile(
+                                                                id = m.userId,
+                                                                userId = m.userId,
+                                                                displayName = m.displayName,
+                                                                fullPhone = m.phonePrefix4,
+                                                                country = m.country,
+                                                                governorate = m.governorate,
+                                                                xp = m.xp,
+                                                                streakDays = m.streakDays,
+                                                                activeAccount = m.activeAccount,
+                                                                gender = m.gender
+                                                            )
+                                                        )
+                                                    },
+                                                    enabled = !m.activeAccount,
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MosqueEmerald,
+                                                        contentColor = androidx.compose.ui.graphics.Color.White
+                                                    ),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("فك الحظر", maxLines = 1)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        item(key = "local_members_hdr") {
-                            SectionHeader(
-                                title = "إدارة حسابات محلية",
-                                actionLabel = "+ حساب جديد",
-                                onAction = { showAddMember = true }
-                            )
-                        }
-                        items(members, key = { "local_m_${it.id}" }) { m ->
-                            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(m.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                            Text("${m.xp} نقطة • سلسلة ${m.streakDays} ي • ${if (m.isActive) "نشط" else "موقوف"}", style = MaterialTheme.typography.bodySmall, color = if (m.isActive) MosqueEmerald else MaterialTheme.colorScheme.error)
-                                        }
-                                        IconButton(onClick = { editingMember = m }) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "تعديل الحساب", tint = MaterialTheme.colorScheme.primary)
-                                        }
-                                        IconButton(onClick = { vm.adminDeleteMember(m, selectedRole) }) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "حذف الحساب", tint = MaterialTheme.colorScheme.error)
-                                        }
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TextButton(onClick = { vm.adminAdjustMemberXp(m, 50, selectedRole) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("+50 نقطة") }
-                                        TextButton(onClick = { vm.adminAdjustMemberXp(m, -20, selectedRole) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("-20 نقطة") }
-                                        Spacer(Modifier.weight(1f))
-                                        Text(if (m.isActive) "مفعّل" else "معطّل", style = MaterialTheme.typography.labelSmall)
-                                        Switch(checked = m.isActive, onCheckedChange = { vm.adminToggleMember(m, selectedRole) })
-                                    }
+                        } else if (!cloudUsersLoading && isLiveCloudAdmin) {
+                            item(key = "no_cloud_users") {
+                                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) "لا يوجد مستخدم مطابق لبحثك." else "لا توجد حسابات عالمية مسجلة حتى الآن.",
+                                        modifier = Modifier.padding(20.dp),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                 }
                             }
                         }

@@ -48,10 +48,12 @@ class CloudRepository(private val db: FirebaseFirestore) {
             }
     }
 
-    fun observeAllUserProfilesForAdmin(): Flow<List<CloudUserProfile>> {
+    fun observeAllUserProfilesForAdmin(
+        onError: (Throwable) -> Unit = {}
+    ): Flow<List<CloudUserProfile>> {
         val path = "users"
         return db.collection(path)
-            .limit(200)
+            .limit(500)
             .snapshots()
             .map { qs ->
                 qs.documents.mapNotNull { it.toObject(CloudUserProfile::class.java, estimate) }
@@ -60,8 +62,25 @@ class CloudRepository(private val db: FirebaseFirestore) {
             .catch { e ->
                 if (e is CancellationException) throw e
                 handleFirestoreError(e, OperationType.LIST, path)
+                onError(e)
                 emit(emptyList())
             }
+    }
+
+    suspend fun fetchAllUserProfilesForAdmin(): Result<List<CloudUserProfile>> {
+        val path = "users"
+        return try {
+            val qs = db.collection(path).limit(500).get().await()
+            val list = qs.documents
+                .mapNotNull { it.toObject(CloudUserProfile::class.java, estimate) }
+                .sortedByDescending { it.xp }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     fun observeSohbaDirectory(): Flow<List<CloudSohbaMember>> {

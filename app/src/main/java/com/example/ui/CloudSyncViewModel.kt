@@ -40,13 +40,49 @@ class CloudSyncViewModel(
     val sohbaDirectory: StateFlow<List<CloudSohbaMember>> = repo.observeSohbaDirectory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val adminUsers: StateFlow<List<CloudUserProfile>> =
+    private val _adminUsersError = MutableStateFlow<String?>(null)
+    val adminUsersError: StateFlow<String?> = _adminUsersError.asStateFlow()
+
+    private val _adminUsersLoading = MutableStateFlow(false)
+    val adminUsersLoading: StateFlow<Boolean> = _adminUsersLoading.asStateFlow()
+
+    private val _adminUsersOverride = MutableStateFlow<List<CloudUserProfile>?>(null)
+
+    private val liveAdminUsers: StateFlow<List<CloudUserProfile>> =
         if (isCloudAdmin) {
-            repo.observeAllUserProfilesForAdmin()
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            repo.observeAllUserProfilesForAdmin(
+                onError = { e -> _adminUsersError.value = friendlyCloudErrorAr(e) }
+            ).onEach {
+                _adminUsersError.value = null
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
         } else {
             MutableStateFlow(emptyList())
         }
+
+    val adminUsers: StateFlow<List<CloudUserProfile>> =
+        combine(liveAdminUsers, _adminUsersOverride) { live, manual ->
+            if (live.isNotEmpty()) live else (manual ?: emptyList())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun reloadAdminUsers() {
+        if (!isCloudAdmin) {
+            _adminUsersError.value =
+                "لإظهار البيانات الكاملة وحظر الحسابات العالمية، يجب تسجيل الدخول بحساب جوجل المعتمد للمطور (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL})."
+            return
+        }
+        viewModelScope.launch {
+            _adminUsersLoading.value = true
+            _adminUsersError.value = null
+            val res = repo.fetchAllUserProfilesForAdmin()
+            _adminUsersLoading.value = false
+            res.onSuccess { list ->
+                _adminUsersOverride.value = list
+                _feedbackMessage.value = "تم تحديث الحسابات العالمية (${list.size}) ✓"
+            }.onFailure { e ->
+                _adminUsersError.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
 
     val appConfigs: StateFlow<List<CloudAppConfig>> = repo.observeAppConfig()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
