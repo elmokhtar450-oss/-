@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.cloud.CloudAppConfig
@@ -547,46 +548,54 @@ fun AdminScreen(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                TextButton(
-                                                    onClick = { cloudVm?.adminUpdateMemberXp(u.userId, u.xp + 50) },
-                                                    modifier = Modifier.heightIn(min = 48.dp)
-                                                ) { Text("+50") }
-                                                TextButton(
-                                                    onClick = { cloudVm?.adminUpdateMemberXp(u.userId, (u.xp - 20).coerceAtLeast(0)) },
-                                                    modifier = Modifier.heightIn(min = 48.dp)
-                                                ) { Text("-20") }
+                                            TextButton(
+                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, u.xp + 50) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("+50 نقطة") }
+                                            TextButton(
+                                                onClick = { cloudVm?.adminUpdateMemberXp(u.userId, (u.xp - 20).coerceAtLeast(0)) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("-20 نقطة") }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { pendingBanUser = u },
+                                                enabled = u.activeAccount,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.error,
+                                                    contentColor = MaterialTheme.colorScheme.onError
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_ban_${u.userId}")
+                                            ) {
+                                                Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("حظر وحذف", fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
-                                            if (u.activeAccount) {
-                                                Button(
-                                                    onClick = { pendingBanUser = u },
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MaterialTheme.colorScheme.error,
-                                                        contentColor = MaterialTheme.colorScheme.onError
-                                                    ),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                                    modifier = Modifier.heightIn(min = 48.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("حظر وحذف", fontWeight = FontWeight.Bold)
-                                                }
-                                            } else {
-                                                Button(
-                                                    onClick = { cloudVm?.adminRestoreAccount(u) },
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = MosqueEmerald,
-                                                        contentColor = androidx.compose.ui.graphics.Color.White
-                                                    ),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                                    modifier = Modifier.heightIn(min = 48.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("استرجاع الحساب", fontWeight = FontWeight.Bold)
-                                                }
+                                            Button(
+                                                onClick = { cloudVm?.adminRestoreAccount(u) },
+                                                enabled = !u.activeAccount,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MosqueEmerald,
+                                                    contentColor = androidx.compose.ui.graphics.Color.White
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_unban_${u.userId}")
+                                            ) {
+                                                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("فك الحظر", fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
                                         }
                                     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,8 +37,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,6 +136,38 @@ fun PrayersScreen(
     val level = computeLevel(prefs.totalXp)
     val muadhin = SeedData.muadhins.firstOrNull { it.id == prefs.selectedMuadhinId } ?: SeedData.muadhins.first()
 
+    val listState = rememberLazyListState()
+    val pullUpToRefreshConnection = remember(isRefreshing) {
+        var bottomOverscroll = 0f
+        var triggered = false
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && !listState.canScrollForward && available.y < 0f && !isRefreshing) {
+                    bottomOverscroll += -available.y
+                    if (bottomOverscroll >= 140f && !triggered) {
+                        triggered = true
+                        bottomOverscroll = 0f
+                        vm.refreshAppData()
+                    }
+                } else if (available.y >= 0f) {
+                    bottomOverscroll = 0f
+                    triggered = false
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                bottomOverscroll = 0f
+                triggered = false
+                return Velocity.Zero
+            }
+        }
+    }
+
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = { vm.refreshAppData() },
@@ -139,7 +176,10 @@ fun PrayersScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(pullUpToRefreshConnection),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
