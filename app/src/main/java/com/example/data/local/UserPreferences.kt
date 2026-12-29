@@ -53,10 +53,12 @@ data class UserPrefsState(
     val fajrCheckinDate: String = "",
     val fajrCheckinStatus: String = "",
     val wirdStartSurah: Int = 1,
-    val wirdPagesCount: Int = 2,
+    val wirdStartPage: Int = 1,
+    val wirdPagesCount: Int = 4,
     val wirdCompletedDate: String = "",
     val gender: String = "", // "male" or "female"
-    val halfHourDhikrEnabled: Boolean = true
+    val halfHourDhikrEnabled: Boolean = true,
+    val activeUid: String = ""
 )
 
 class UserPreferences(private val context: Context) {
@@ -99,10 +101,12 @@ class UserPreferences(private val context: Context) {
         val FAJR_CHECKIN_DATE = stringPreferencesKey("fajr_checkin_date")
         val FAJR_CHECKIN_STATUS = stringPreferencesKey("fajr_checkin_status")
         val WIRD_START_SURAH = intPreferencesKey("wird_start_surah")
+        val WIRD_START_PAGE = intPreferencesKey("wird_start_page")
         val WIRD_PAGES_COUNT = intPreferencesKey("wird_pages_count")
         val WIRD_COMPLETED_DATE = stringPreferencesKey("wird_completed_date")
         val GENDER = stringPreferencesKey("user_gender")
         val HALF_HOUR_DHIKR = booleanPreferencesKey("half_hour_dhikr_enabled")
+        val ACTIVE_UID = stringPreferencesKey("active_uid")
     }
 
     val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
@@ -146,10 +150,12 @@ class UserPreferences(private val context: Context) {
             fajrCheckinDate = p[Keys.FAJR_CHECKIN_DATE] ?: "",
             fajrCheckinStatus = p[Keys.FAJR_CHECKIN_STATUS] ?: "",
             wirdStartSurah = p[Keys.WIRD_START_SURAH] ?: 1,
-            wirdPagesCount = p[Keys.WIRD_PAGES_COUNT] ?: 2,
+            wirdStartPage = (p[Keys.WIRD_START_PAGE] ?: 1).coerceIn(1, 604),
+            wirdPagesCount = (p[Keys.WIRD_PAGES_COUNT] ?: 4).coerceIn(1, 40),
             wirdCompletedDate = p[Keys.WIRD_COMPLETED_DATE] ?: "",
             gender = p[Keys.GENDER] ?: "",
-            halfHourDhikrEnabled = p[Keys.HALF_HOUR_DHIKR] ?: true
+            halfHourDhikrEnabled = p[Keys.HALF_HOUR_DHIKR] ?: true,
+            activeUid = p[Keys.ACTIVE_UID] ?: ""
         )
     }
 
@@ -169,6 +175,50 @@ class UserPreferences(private val context: Context) {
             p[Keys.IS_LOGGED_IN] = false
             p[Keys.SHOW_WELCOME] = false
             p[Keys.ACTIVE_ADMIN_NAME] = ""
+            p[Keys.ACTIVE_UID] = ""
+            p[Keys.USER_NAME] = "المستخدم الصالح"
+            p[Keys.PHONE_OR_EMAIL] = ""
+            p[Keys.GENDER] = ""
+            p[Keys.AVATAR_INDEX] = 0
+            p[Keys.TOTAL_XP] = 0
+            p[Keys.WEEKLY_XP] = 0
+            p[Keys.STREAK_DAYS] = 0
+        }
+    }
+
+    suspend fun clearForNewAccount(newUid: String) {
+        context.dataStore.edit { p ->
+            p[Keys.ACTIVE_UID] = newUid
+            p[Keys.USER_NAME] = "المستخدم الصالح"
+            p[Keys.PHONE_OR_EMAIL] = ""
+            p[Keys.ACTIVE_ADMIN_NAME] = ""
+            p[Keys.GENDER] = ""
+            p[Keys.AVATAR_INDEX] = 0
+            p[Keys.TOTAL_XP] = 0
+            p[Keys.WEEKLY_XP] = 0
+            p[Keys.STREAK_DAYS] = 0
+            p[Keys.USER_BIO] = "أحب الثبات على الصلاة ورفقة الخير"
+        }
+    }
+
+    suspend fun syncAccountProfile(
+        uid: String,
+        name: String,
+        phonePrefix4: String,
+        gender: String,
+        avatarIndex: Int,
+        xp: Int,
+        streakDays: Int
+    ) {
+        context.dataStore.edit { p ->
+            p[Keys.ACTIVE_UID] = uid
+            p[Keys.IS_LOGGED_IN] = true
+            p[Keys.USER_NAME] = name.trim().ifEmpty { "المستخدم الصالح" }
+            p[Keys.PHONE_OR_EMAIL] = phonePrefix4.trim()
+            p[Keys.GENDER] = if (gender == "female") "female" else "male"
+            p[Keys.AVATAR_INDEX] = avatarIndex
+            p[Keys.TOTAL_XP] = xp.coerceAtLeast(0)
+            p[Keys.STREAK_DAYS] = streakDays.coerceAtLeast(0)
         }
     }
 
@@ -186,10 +236,22 @@ class UserPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setCustomWird(startSurah: Int, pagesCount: Int) {
+    suspend fun setCustomWird(startSurah: Int, pagesCount: Int, startPage: Int? = null) {
         context.dataStore.edit { p ->
             p[Keys.WIRD_START_SURAH] = startSurah.coerceIn(1, 114)
             p[Keys.WIRD_PAGES_COUNT] = pagesCount.coerceIn(1, 40)
+            if (startPage != null) {
+                p[Keys.WIRD_START_PAGE] = startPage.coerceIn(1, 604)
+            }
+        }
+    }
+
+    suspend fun setWirdStartPage(startPage: Int, startSurah: Int? = null) {
+        context.dataStore.edit { p ->
+            p[Keys.WIRD_START_PAGE] = startPage.coerceIn(1, 604)
+            if (startSurah != null) {
+                p[Keys.WIRD_START_SURAH] = startSurah.coerceIn(1, 114)
+            }
         }
     }
 

@@ -18,6 +18,13 @@ import java.net.URL
  * AND fetches & permanently caches complete authentic Arabic Tafsir (التفسير الميسر)
  * for ALL 114 Surahs / 6,236 Ayahs from api.alquran.cloud/v1/surah/{n}/ar.muyassar!
  */
+data class WirdPageAyah(
+    val surahNumber: Int,
+    val surahNameAr: String,
+    val ayah: AyahItem,
+    val page: Int
+)
+
 object QuranOfflineStore {
     private val mutex = Mutex()
     @Volatile
@@ -26,6 +33,35 @@ object QuranOfflineStore {
     suspend fun loadSurahAyahs(context: Context, surahNumber: Int): List<AyahItem> {
         val map = ensureLoaded(context)
         return map[surahNumber].orEmpty()
+    }
+
+    suspend fun firstPageOfSurah(context: Context, surahNumber: Int): Int {
+        val map = ensureLoaded(context)
+        val first = map[surahNumber]?.firstOrNull()?.page ?: 1
+        return first.coerceIn(1, 604)
+    }
+
+    suspend fun loadWirdRangeAyahs(
+        context: Context,
+        startPage: Int,
+        endPage: Int
+    ): List<WirdPageAyah> {
+        val safeStart = startPage.coerceIn(1, 604)
+        val safeEnd = endPage.coerceIn(safeStart, 604)
+        val map = ensureLoaded(context)
+        val surahNameMap = QuranCatalog.allSurahs.associate { it.number to it.nameAr }
+        val collected = ArrayList<WirdPageAyah>()
+        for (sNum in 1..114) {
+            val list = map[sNum].orEmpty()
+            val sName = surahNameMap[sNum] ?: "$sNum"
+            for (a in list) {
+                if (a.page in safeStart..safeEnd) {
+                    collected.add(WirdPageAyah(sNum, sName, a, a.page))
+                }
+            }
+        }
+        collected.sortWith(compareBy({ it.page }, { it.surahNumber }, { it.ayah.numberInSurah }))
+        return collected
     }
 
     /**

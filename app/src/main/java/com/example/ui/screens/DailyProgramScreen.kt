@@ -304,6 +304,9 @@ fun DailyProgramScreen(
                                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
                                 )
                                 Text("المقترح اليومي: حوالي $dailyPages صفحات يومياً", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                val startPg = prefs.wirdStartPage.coerceIn(1, 604)
+                                val safePages = prefs.wirdPagesCount.coerceIn(1, 40)
+                                val endPg = (startPg + safePages - 1).coerceAtMost(604)
                                 val selectedWirdSurah = com.example.data.local.QuranCatalog.allSurahs.firstOrNull { it.number == prefs.wirdStartSurah }
                                     ?: com.example.data.local.QuranCatalog.allSurahs.first()
                                 var showSurahPicker by remember { mutableStateOf(false) }
@@ -316,6 +319,29 @@ fun DailyProgramScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            "وردك اليوم: صفحة $startPg إلى $endPg ($safePages ${if (safePages == 1) "صفحة" else "صفحات"})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (wirdDoneToday) {
+                                            Spacer(Modifier.width(6.dp))
+                                            PillTag("أتممت اليوم ✓", containerColor = MosqueEmerald, contentColor = Color.White)
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -329,8 +355,13 @@ fun DailyProgramScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text("من سورة ${selectedWirdSurah.nameAr}")
                                     }
-                                    if (wirdDoneToday) {
-                                        PillTag("أتممت اليوم ✓", containerColor = MosqueEmerald, contentColor = Color.White)
+                                    if (startPg > 1) {
+                                        TextButton(
+                                            onClick = { vm.resetWirdToFatihah() },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("من الفاتحة")
+                                        }
                                     }
                                 }
                                 Text("اختر عدد الصفحات:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -338,20 +369,25 @@ fun DailyProgramScreen(
                                     items(listOf(1, 2, 4, 5, 10, 20), key = { "wpg_$it" }) { pgs ->
                                         FilterChip(
                                             selected = prefs.wirdPagesCount == pgs,
-                                            onClick = { vm.setCustomWird(prefs.wirdStartSurah, pgs) },
+                                            onClick = { vm.setWirdPagesCount(pgs) },
                                             label = { Text(if (pgs == 20) "جزء (٢٠ ص)" else "$pgs ص") },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         )
                                     }
                                 }
+                                Text(
+                                    "سيظهر لك نطاق الصفحات المحدد فقط، ومع آخر آية ستجد علامة «آخر آية في وردك اليومي» لتضغط حفظ الآية ثم تم انتهاء الورد.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Button(
-                                    onClick = { vm.openCustomWird() },
+                                    onClick = { vm.openWirdReader(startPg, endPg) },
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("start_custom_wird_button")
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("ابدأ وردي الآن (${prefs.wirdPagesCount} ص من ${selectedWirdSurah.nameAr})")
+                                    Text("ابدأ وردي الآن (صفحة $startPg – $endPg)", fontWeight = FontWeight.ExtraBold)
                                 }
 
                                 if (showSurahPicker) {

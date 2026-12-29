@@ -264,10 +264,16 @@ class CloudSyncViewModel(
         receiver: CloudSohbaMember,
         prayer: PrayerOptionItem,
         customMessage: String,
+        prayerHasArrived: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
         val myName = myPublicLabel()
         val receiverLabel = receiver.publicDisplayLabel()
+
+        if (!prayerHasArrived) {
+            _feedbackMessage.value = "صلاة ${prayer.labelAr} لسه مأذنتش — التذكير متاح بعد دخول وقتها فقط"
+            return
+        }
 
         // Enforce 3-second cooldown feedback before re-reminding same member
         val now = System.currentTimeMillis()

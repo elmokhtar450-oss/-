@@ -193,15 +193,32 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }
         val path = "sohba_directory/$uid"
         return try {
-            db.document(path).update(
-                mapOf(
+            val docRef = db.document(path)
+            val snap = docRef.get().await()
+            val prevDate = snap.getString("lastPrayerDate").orEmpty()
+            val updates = if (prevDate != dateKey) {
+                mutableMapOf<String, Any>(
+                    "prayedFajr" to false,
+                    "prayedDhuhr" to false,
+                    "prayedAsr" to false,
+                    "prayedMaghrib" to false,
+                    "prayedIsha" to false,
                     field to prayed,
                     "lastPrayerDate" to dateKey,
                     "xp" to xp.coerceAtLeast(0),
                     "streakDays" to streakDays.coerceAtLeast(0),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            } else {
+                mutableMapOf<String, Any>(
+                    field to prayed,
+                    "lastPrayerDate" to dateKey,
+                    "xp" to xp.coerceAtLeast(0),
+                    "streakDays" to streakDays.coerceAtLeast(0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            }
+            docRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

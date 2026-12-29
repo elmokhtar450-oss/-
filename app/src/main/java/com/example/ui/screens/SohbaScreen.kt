@@ -64,6 +64,7 @@ fun SohbaScreen(
     val cooldownMap by (cloudVm?.reminderCooldownMap?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
     val schedule by vm.schedule.collectAsState()
     val tick by vm.tick.collectAsState()
+    val todayDate by vm.todayDateKey.collectAsState()
     val nowMin = remember(tick) { com.example.notifications.FajrWakeHelper.currentMinutesOfDay() }
     val isFajrOpen = remember(schedule, nowMin) { com.example.notifications.FajrWakeHelper.isFajrWakeWindowActive(schedule, nowMin) }
     val fajrWindowText = remember(schedule, nowMin) { com.example.notifications.FajrWakeHelper.windowStatusLabel(schedule, nowMin) }
@@ -149,6 +150,7 @@ fun SohbaScreen(
                 incomingWakeupPings = incomingWakeupPings,
                 sentWakeupPings = sentWakeupPings,
                 fajrWakeups = fajrWakeups,
+                today = todayDate,
                 isFajrOpen = isFajrOpen,
                 fajrWindowText = fajrWindowText,
                 cooldownMap = cooldownMap,
@@ -200,12 +202,23 @@ fun SohbaScreen(
         }
     }
 
-    // Prayer Reminder Picker Dialog (5 Prayers + Editable Message + 3s Cooldown)
+    // Prayer Reminder Picker Dialog (ONLY prayers whose Adhan time has arrived today!)
     reminderTarget?.let { member ->
-        var selectedPrayerIdx by remember { mutableIntStateOf(0) }
+        val arrivedFlags = remember(schedule, nowMin) {
+            CloudConstants.FIVE_PRAYERS.map { opt ->
+                val pType = com.example.data.model.PrayerType.entries.firstOrNull { it.key == opt.key }
+                val adhanMin = pType?.let { schedule.timesMinutes[it] } ?: Int.MAX_VALUE
+                adhanMin <= nowMin
+            }
+        }
+        val latestArrivedIdx = arrivedFlags.indexOfLast { it }
+        var selectedPrayerIdx by remember(member.userId, latestArrivedIdx) {
+            mutableIntStateOf(if (latestArrivedIdx >= 0) latestArrivedIdx else 0)
+        }
         val selectedPrayer = CloudConstants.FIVE_PRAYERS[selectedPrayerIdx]
+        val selectedHasArrived = arrivedFlags.getOrElse(selectedPrayerIdx) { false }
+        val selectedAlreadyPrayed = member.hasPrayedToday(selectedPrayer.key, todayDate)
         var msg by remember(selectedPrayerIdx) { mutableStateOf(selectedPrayer.defaultMsg) }
-        val today = remember { CloudConstants.todayDateKey() }
 
         AlertDialog(
             onDismissRequest = { reminderTarget = null },
@@ -221,16 +234,43 @@ fun SohbaScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("اختر الصلاة للتذكير بها:", style = MaterialTheme.typography.labelLarge)
+                    Text("اختر الصلاة للتذكير بها (الصلوات التي أذّنت فقط):", style = MaterialTheme.typography.labelLarge)
+                    if (latestArrivedIdx < 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "لم يدخل وقت صلاة الفجر بعد اليوم — يُفتح التذكير تلقائياً بعد الأذان.",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(CloudConstants.FIVE_PRAYERS.size, key = { "pray_opt_$it" }) { idx ->
                             val p = CloudConstants.FIVE_PRAYERS[idx]
-                            val alreadyPrayed = member.hasPrayedToday(p.key, today)
+                            val arrived = arrivedFlags.getOrElse(idx) { false }
+                            val alreadyPrayed = member.hasPrayedToday(p.key, todayDate)
                             FilterChip(
-                                selected = selectedPrayerIdx == idx,
-                                onClick = { selectedPrayerIdx = idx },
+                                selected = selectedPrayerIdx == idx && arrived,
+                                enabled = arrived,
+                                onClick = {
+                                    if (arrived) selectedPrayerIdx = idx
+                                    else vm.showToast("صلاة ${p.labelAr} لسه مأذنتش")
+                                },
+                                leadingIcon = if (!arrived) {
+                                    { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
                                 label = {
-                                    Text(if (alreadyPrayed) "${p.labelAr} ✓" else p.labelAr)
+                                    Text(
+                                        when {
+                                            !arrived -> "${p.labelAr} (لم يأذن)"
+                                            alreadyPrayed -> "${p.labelAr} ✓"
+                                            else -> p.labelAr
+                                        }
+                                    )
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             )
@@ -242,19 +282,30 @@ fun SohbaScreen(
                         label = { Text("الرسالة التي ستصل إليه") },
                         minLines = 2,
                         maxLines = 4,
+                        enabled = selectedHasArrived && !selectedAlreadyPrayed,
                         modifier = Modifier.fillMaxWidth().testTag("reminder_message_input")
                     )
                     Text(
-                        "سيصل التذكير كإشعار فوري على هاتف العضو حتى لو كان التطبيق مغلقاً.",
+                        when {
+                            !selectedHasArrived -> "لا يمكن إرسال تذكير لصلاة لم يحن وقتها بعد."
+                            selectedAlreadyPrayed -> "ما شاء الله! ${member.publicDisplayLabel()} سجّل صلاة ${selectedPrayer.labelAr} بالفعل اليوم."
+                            else -> "سيصل التذكير كإشعار فوري على هاتف العضو حتى لو كان التطبيق مغلقاً."
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (!selectedHasArrived || selectedAlreadyPrayed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = selectedHasArrived && !selectedAlreadyPrayed,
                     onClick = {
-                        cloudVm?.sendPrayerReminder(member, selectedPrayer, msg) {
+                        cloudVm?.sendPrayerReminder(
+                            receiver = member,
+                            prayer = selectedPrayer,
+                            customMessage = msg,
+                            prayerHasArrived = selectedHasArrived
+                        ) {
                             reminderTarget = null
                         }
                     },
@@ -284,6 +335,7 @@ private fun WorldwideSohbaDirectoryTab(
     incomingWakeupPings: List<CloudWakeupPing>,
     sentWakeupPings: List<CloudWakeupPing>,
     fajrWakeups: List<CloudFajrWakeup>,
+    today: String,
     isFajrOpen: Boolean,
     fajrWindowText: String,
     cooldownMap: Map<String, Long>,
@@ -295,7 +347,6 @@ private fun WorldwideSohbaDirectoryTab(
     onReplyWakeupPing: (CloudWakeupPing, String) -> Unit,
     onAcknowledgePrayed: (CloudPrayerReminder) -> Unit
 ) {
-    val today = remember { CloudConstants.todayDateKey() }
     val pendingIncoming = remember(incomingReminders) {
         incomingReminders.filter { it.status == "pending" }
     }

@@ -210,6 +210,17 @@ class MainActivity : ComponentActivity() {
                                 FajrWakeHelper.isFajrWakeWindowActive(schedule, nowMin)
                             }
 
+                            // Strictly isolate local cached account identity per Firebase UID
+                            LaunchedEffect(uid) {
+                                vm.clearLocalAccountIfDifferentUid(uid)
+                            }
+                            LaunchedEffect(uid, userProfile) {
+                                val p = userProfile
+                                if (p != null && p.profileCompleted) {
+                                    vm.syncCloudAccountProfile(uid, p)
+                                }
+                            }
+
                             // Keep cached Fajr/Sunrise minutes synced for background SohbaAlertService
                             LaunchedEffect(schedule, todayDateKey) {
                                 FajrWakeHelper.cacheFajrWindow(context, schedule)
@@ -307,8 +318,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Sync today's prayer checkmarks live to worldwide Sohba directory
-                            LaunchedEffect(todayPrayers, userProfile?.profileCompleted) {
+                            // Sync today's prayer checkmarks live to worldwide Sohba directory (also re-runs at midnight)
+                            LaunchedEffect(todayPrayers, userProfile?.profileCompleted, todayDateKey) {
                                 if (userProfile?.profileCompleted == true) {
                                     todayPrayers.forEach { log ->
                                         val prayed = log.statusKey == PrayerStatus.ON_TIME.key ||
@@ -338,14 +349,14 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onSignOut = {
                                             SohbaAlertService.stop(context)
-                                            scope.launch { CloudAuthHelper.signOutCloud(context) }
+                                            vm.logout()
                                         }
                                     )
                                 }
                                 userProfile == null || userProfile?.profileCompleted != true -> {
                                     CompleteProfileScreen(
                                         appTitle = mergedConfig["app_title"] ?: "الصحبة الصالحة",
-                                        initialName = cloudVm.userDisplayFallback.ifBlank { prefs.userName },
+                                        initialName = cloudVm.userDisplayFallback,
                                         isSaving = isSavingProfile,
                                         onDetectGps = { ctx, onDetected ->
                                             cloudVm.detectCountryAndGovernorate(ctx, onDetected)
@@ -367,7 +378,8 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         onSignOut = {
-                                            scope.launch { CloudAuthHelper.signOutCloud(context) }
+                                            SohbaAlertService.stop(context)
+                                            vm.logout()
                                         }
                                     )
                                 }
@@ -744,6 +756,7 @@ private fun SohbaRootApp(
 ) {
     val currentTab by vm.currentTab.collectAsState()
     val subScreen by vm.subScreen.collectAsState()
+    val prefs by vm.prefs.collectAsState()
     val toast by vm.toastMessage.collectAsState()
     val audioState by vm.audioState.collectAsState()
     val isRefreshing by vm.isRefreshing.collectAsState()
@@ -770,6 +783,21 @@ private fun SohbaRootApp(
             quiz = sub.quiz,
             questions = sub.questions,
             onExit = { vm.closeSubScreen() }
+        )
+        is SubScreen.WirdReader -> WirdReaderOverlay(
+            startPage = sub.startPage,
+            endPage = sub.endPage,
+            fontScale = prefs.fontScale,
+            onDismiss = { vm.closeSubScreen() },
+            onSaveAyah = { item ->
+                vm.saveBookmark(item.surahNumber, item.surahNameAr, item.ayah.numberInSurah)
+                vm.showToast("تم حفظ علامة الوقف: ${item.surahNameAr} آية ${item.ayah.numberInSurah} ✓")
+            },
+            onCompleteWird = { saved ->
+                val count = (sub.endPage - sub.startPage + 1).coerceAtLeast(1)
+                vm.completeWirdWithSavedAyah(saved, count)
+                vm.closeSubScreen()
+            }
         )
         SubScreen.None -> {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

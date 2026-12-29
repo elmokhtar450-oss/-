@@ -38,6 +38,7 @@ sealed class SubScreen {
     data object Qibla : SubScreen()
     data object Admin : SubScreen()
     data class QuizPlay(val quiz: QuizEntity, val questions: List<QuizQuestionEntity>) : SubScreen()
+    data class WirdReader(val startPage: Int, val endPage: Int) : SubScreen()
 }
 
 class SohbaViewModel(application: Application) : AndroidViewModel(application) {
@@ -433,19 +434,66 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCustomWird(startSurah: Int, pagesCount: Int) {
         viewModelScope.launch {
-            repo.prefs.setCustomWird(startSurah, pagesCount)
+            val startPage = QuranOfflineStore.firstPageOfSurah(app, startSurah)
+            val safePages = pagesCount.coerceIn(1, 40)
+            repo.prefs.setCustomWird(startSurah, safePages, startPage)
             val sName = QuranCatalog.allSurahs.firstOrNull { it.number == startSurah }?.nameAr ?: "الفاتحة"
-            _toastMessage.value = "تم تحديد وردك اليومي: $pagesCount صفحة بدءاً من سورة $sName 🤍"
+            val endPage = (startPage + safePages - 1).coerceAtMost(604)
+            _toastMessage.value = "تم تحديد وردك اليومي: من صفحة $startPage إلى $endPage (بدءاً من سورة $sName) 🤍"
         }
     }
 
+    fun setWirdPagesCount(pagesCount: Int) {
+        viewModelScope.launch {
+            val p = prefs.value
+            val safePages = pagesCount.coerceIn(1, 40)
+            repo.prefs.setCustomWird(p.wirdStartSurah, safePages, p.wirdStartPage)
+            val endPage = (p.wirdStartPage + safePages - 1).coerceAtMost(604)
+            _toastMessage.value = "تم تحديد $safePages صفحات يومياً: من صفحة ${p.wirdStartPage} إلى $endPage 🤍"
+        }
+    }
+
+    fun resetWirdToFatihah() {
+        viewModelScope.launch {
+            val safePages = prefs.value.wirdPagesCount.coerceIn(1, 40)
+            repo.prefs.setCustomWird(1, safePages, 1)
+            val endPage = safePages.coerceAtMost(604)
+            _toastMessage.value = "تم ضبط بداية وردك من الفاتحة: صفحة 1 إلى $endPage 🤍"
+        }
+    }
+
+    fun openWirdReader(startPage: Int, endPage: Int) {
+        val safeStart = startPage.coerceIn(1, 604)
+        val safeEnd = endPage.coerceIn(safeStart, 604)
+        _subScreen.value = SubScreen.WirdReader(safeStart, safeEnd)
+    }
+
     fun openCustomWird() {
-        _activeCustomWirdMode.value = true
-        openQuranAt(prefs.value.wirdStartSurah, 1)
+        val p = prefs.value
+        val startPage = p.wirdStartPage.coerceIn(1, 604)
+        val endPage = (startPage + p.wirdPagesCount.coerceIn(1, 40) - 1).coerceAtMost(604)
+        openWirdReader(startPage, endPage)
     }
 
     fun clearActiveCustomWirdMode() {
         _activeCustomWirdMode.value = false
+    }
+
+    fun completeWirdWithSavedAyah(saved: WirdPageAyah, pagesReadInWird: Int) {
+        viewModelScope.launch {
+            val p = prefs.value
+            val today = repo.todayKey()
+            repo.saveBookmark(saved.surahNumber, saved.surahNameAr, saved.ayah.numberInSurah)
+            val nextPage = if (saved.page >= 604) 1 else (saved.page + 1)
+            repo.prefs.setWirdStartPage(nextPage, saved.surahNumber)
+            repo.prefs.setWirdCompletedDate(today)
+            // addKhatmahPages awards +10 XP; add +30 XP more for total +40 XP
+            repo.addKhatmahPages(p.khatmahTargetDays, p.khatmahPagesRead, pagesReadInWird.coerceAtLeast(1))
+            repo.prefs.addXp(30)
+            _activeCustomWirdMode.value = false
+            audio.playGentleChime()
+            _toastMessage.value = "تقبل الله! أتممت وردك اليومي (+٤٠ نقطة) وتم حفظ علامة الوقف لليوم القادم ✓"
+        }
     }
 
     fun completeTodayCustomWird() {
@@ -475,6 +523,28 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             context.startActivity(intent)
         }.onFailure {
             _toastMessage.value = "تعذر فتح الرابط — يمكنك نسخه ومشاركته"
+        }
+    }
+
+    fun syncCloudAccountProfile(uid: String, profile: com.example.data.cloud.CloudUserProfile) {
+        viewModelScope.launch {
+            repo.prefs.syncAccountProfile(
+                uid = uid,
+                name = profile.displayName,
+                phonePrefix4 = CloudConstants.extractFirstFourDigits(profile.fullPhone),
+                gender = profile.gender,
+                avatarIndex = prefs.value.avatarIndex,
+                xp = profile.xp,
+                streakDays = profile.streakDays
+            )
+        }
+    }
+
+    fun clearLocalAccountIfDifferentUid(uid: String) {
+        viewModelScope.launch {
+            if (prefs.value.activeUid != uid) {
+                repo.prefs.clearForNewAccount(uid)
+            }
         }
     }
 

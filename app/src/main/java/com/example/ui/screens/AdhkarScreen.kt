@@ -303,7 +303,11 @@ private fun TasbihSection(
     onAddFormula: (String, Int) -> Unit,
     onToggleFeedback: (Boolean, Boolean) -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val feedback = remember(context) { com.example.util.TasbihFeedbackHelper(context) }
+    DisposableEffect(feedback) {
+        onDispose { feedback.release() }
+    }
     var selectedFormulaId by remember(formulas) { mutableIntStateOf(formulas.firstOrNull()?.id ?: 0) }
     val activeFormula = formulas.firstOrNull { it.id == selectedFormulaId } ?: formulas.firstOrNull()
     var sessionCount by remember(selectedFormulaId) { mutableIntStateOf(0) }
@@ -437,11 +441,12 @@ private fun TasbihSection(
                                 pulse = true
                                 val next = sessionCount + 1
                                 sessionCount = next
+                                val isMilestone = next % 33 == 0 || next == target
                                 if (hapticsEnabled) {
-                                    haptic.performHapticFeedback(
-                                        if (next % 33 == 0 || next == target) HapticFeedbackType.LongPress
-                                        else HapticFeedbackType.TextHandleMove
-                                    )
+                                    feedback.vibrate(isMilestone)
+                                }
+                                if (soundEnabled) {
+                                    feedback.playClickSound(isMilestone)
                                 }
                                 activeFormula?.let { onRecordTap(it, next, target) }
                             },
@@ -486,14 +491,22 @@ private fun TasbihSection(
             }
             FilterChip(
                 selected = hapticsEnabled,
-                onClick = { onToggleFeedback(soundEnabled, !hapticsEnabled) },
+                onClick = {
+                    val newVal = !hapticsEnabled
+                    onToggleFeedback(soundEnabled, newVal)
+                    if (newVal) feedback.vibrate(false)
+                },
                 label = { Text("اهتزاز") },
                 leadingIcon = { Icon(Icons.Rounded.Vibration, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.heightIn(min = 48.dp)
             )
             FilterChip(
                 selected = soundEnabled,
-                onClick = { onToggleFeedback(!soundEnabled, hapticsEnabled) },
+                onClick = {
+                    val newVal = !soundEnabled
+                    onToggleFeedback(newVal, hapticsEnabled)
+                    if (newVal) feedback.playClickSound(false)
+                },
                 label = { Text("صوت") },
                 leadingIcon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.heightIn(min = 48.dp)
