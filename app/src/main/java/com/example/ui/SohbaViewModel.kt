@@ -56,8 +56,17 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         .map { true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val todayPrayers: StateFlow<List<PrayerLogEntity>> = repo.observeTodayPrayers()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _todayPrayersRaw: StateFlow<List<PrayerLogEntity>?> = repo.observeTodayPrayers()
+        .map<List<PrayerLogEntity>, List<PrayerLogEntity>?> { it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val todayPrayers: StateFlow<List<PrayerLogEntity>> = _todayPrayersRaw
+        .map { it.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val todayPrayersLoaded: StateFlow<Boolean> = _todayPrayersRaw
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val prayerHistory: StateFlow<List<PrayerLogEntity>> = repo.observePrayerHistory(30)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

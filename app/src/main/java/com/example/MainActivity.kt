@@ -202,6 +202,7 @@ class MainActivity : ComponentActivity() {
                             val pendingReminders by cloudVm.pendingIncomingReminders.collectAsState()
                             val pendingWakeupPings by cloudVm.pendingWakeupPings.collectAsState()
                             val todayPrayers by vm.todayPrayers.collectAsState()
+                            val todayPrayersLoaded by vm.todayPrayersLoaded.collectAsState()
                             val schedule by vm.schedule.collectAsState()
                             val tick by vm.tick.collectAsState()
                             val todayDateKey by vm.todayDateKey.collectAsState()
@@ -403,6 +404,15 @@ class MainActivity : ComponentActivity() {
                                                 } != false
                                         }
                                     }
+                                    var missedCheckReady by remember(uid, todayDateKey) { mutableStateOf(false) }
+                                    LaunchedEffect(uid, todayDateKey, todayPrayersLoaded, syncedLocalUid) {
+                                        if (todayPrayersLoaded && syncedLocalUid == uid) {
+                                            kotlinx.coroutines.delay(350L)
+                                            missedCheckReady = true
+                                        } else {
+                                            missedCheckReady = false
+                                        }
+                                    }
                                     val missedBatchKey = remember(todayDateKey, pastUnloggedPrayers) {
                                         "$todayDateKey:" + pastUnloggedPrayers.joinToString(",") { it.key }
                                     }
@@ -452,6 +462,8 @@ class MainActivity : ComponentActivity() {
                                             onDismiss = { vm.dismissWelcome() }
                                         )
                                     } else if (
+                                        missedCheckReady &&
+                                        todayPrayersLoaded &&
                                         syncedLocalUid == uid &&
                                         notifGranted &&
                                         !prefs.showWelcomeAfterLogin &&
