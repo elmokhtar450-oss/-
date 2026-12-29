@@ -14,7 +14,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Explore
@@ -38,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.SohbaViewModel
+import com.example.ui.components.GlobalRefreshContainer
+import com.example.ui.components.GlobalRefreshIconButton
 import com.example.ui.components.PillTag
 import com.example.ui.components.SohbaDrawableImage
 import com.example.ui.theme.AmiriFontFamily
@@ -56,6 +60,7 @@ fun QiblaScreen(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isRefreshing by vm.isRefreshing.collectAsState()
     val (lat, lon) = vm.currentCoordinates()
     val qiblaBearing = remember(lat, lon) { PrayerTimesCalculator.qiblaBearing(lat, lon) }
     val distanceKm = remember(lat, lon) { PrayerTimesCalculator.distanceToKaabaKm(lat, lon) }
@@ -159,15 +164,29 @@ fun QiblaScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
                     }
+                },
+                actions = {
+                    GlobalRefreshIconButton(
+                        isRefreshing = isRefreshing,
+                        onRefresh = { vm.refreshAppData() },
+                        testTag = "qibla_refresh_button"
+                    )
                 }
             )
         }
     ) { padding ->
-        Column(
+        GlobalRefreshContainer(
+            isRefreshing = isRefreshing,
+            onRefresh = { vm.refreshAppData() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 24.dp),
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -313,6 +332,7 @@ fun QiblaScreen(
                     )
                 }
             }
+        }
         }
     }
 }

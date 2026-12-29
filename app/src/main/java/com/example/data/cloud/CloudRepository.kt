@@ -305,6 +305,94 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    /**
+     * Permanently deletes all registered accounts and their related directory, wake-up, and
+     * reminder records from Firestore EXCEPT the admin account (matching adminUid or
+     * CloudConstants.ADMIN_BOOTSTRAP_EMAIL). Chunks commits at 400 ops to respect batch limits.
+     */
+    suspend fun adminDeleteAllNonAdminUsers(adminUid: String, adminEmail: String): Result<Int> {
+        return try {
+            val bootstrapEmail = CloudConstants.ADMIN_BOOTSTRAP_EMAIL.lowercase()
+            val normalizedAdminEmail = adminEmail.trim().lowercase()
+            val protectedUids = mutableSetOf<String>()
+            if (adminUid.isNotBlank()) protectedUids.add(adminUid)
+
+            val refsToDelete = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            var deletedAccounts = 0
+
+            val usersSnap = db.collection("users").get().await()
+            for (doc in usersSnap.documents) {
+                val docUid = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+                val docEmail = doc.getString("email").orEmpty().trim().lowercase()
+                val isProtected = doc.id in protectedUids ||
+                    docUid in protectedUids ||
+                    docEmail == bootstrapEmail ||
+                    (normalizedAdminEmail.isNotBlank() && docEmail == normalizedAdminEmail)
+                if (isProtected) {
+                    protectedUids.add(doc.id)
+                    if (docUid.isNotBlank()) protectedUids.add(docUid)
+                } else {
+                    refsToDelete.add(doc.reference)
+                    deletedAccounts++
+                }
+            }
+
+            val dirSnap = db.collection("sohba_directory").get().await()
+            for (doc in dirSnap.documents) {
+                val docUid = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: doc.id
+                if (doc.id !in protectedUids && docUid !in protectedUids) {
+                    refsToDelete.add(doc.reference)
+                }
+            }
+
+            val wakeSnap = db.collection("fajr_wakeup").get().await()
+            for (doc in wakeSnap.documents) {
+                val docUid = doc.getString("userId").orEmpty()
+                if (docUid !in protectedUids) {
+                    refsToDelete.add(doc.reference)
+                }
+            }
+
+            val remSnap = db.collection("prayer_reminders").get().await()
+            for (doc in remSnap.documents) {
+                val s = doc.getString("senderUid").orEmpty()
+                val r = doc.getString("receiverUid").orEmpty()
+                if (s !in protectedUids || r !in protectedUids) {
+                    refsToDelete.add(doc.reference)
+                }
+            }
+
+            val pingSnap = db.collection("wakeup_pings").get().await()
+            for (doc in pingSnap.documents) {
+                val s = doc.getString("senderUid").orEmpty()
+                val r = doc.getString("receiverUid").orEmpty()
+                if (s !in protectedUids || r !in protectedUids) {
+                    refsToDelete.add(doc.reference)
+                }
+            }
+
+            val juzSnap = db.collection("khatmah_juz").get().await()
+            for (doc in juzSnap.documents) {
+                val ownerUid = doc.getString("ownerUid").orEmpty()
+                if (ownerUid !in protectedUids) {
+                    refsToDelete.add(doc.reference)
+                }
+            }
+
+            for (chunk in refsToDelete.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+            Result.success(deletedAccounts)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.DELETE, "users/*")
+            Result.failure(e)
+        }
+    }
+
     suspend fun adminUpdateMemberXp(targetUid: String, newXp: Int): Result<Unit> {
         val safeXp = newXp.coerceAtLeast(0)
         return try {
@@ -536,7 +624,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
         val path = "prayer_reminders"
         return db.collection(path)
             .whereEqualTo("receiverUid", uid)
-            .limit(100)
+            .limit(200)
             .snapshots()
             .map { qs ->
                 qs.documents.mapNotNull { it.toObject(CloudPrayerReminder::class.java, estimate) }
@@ -869,6 +957,40 @@ class CloudRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Throwable) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marks all waiting Fajr wake-up requests created by this user as "prayed" with
+     * message "خلاص صحي ✓" so everyone sees a green checkmark and cannot wake them again.
+     * Uses status "prayed" so existing deployed Firestore rules accept it directly.
+     */
+    suspend fun markMyFajrWakeupsAwake(uid: String, dateKey: String): Result<Unit> {
+        val path = "fajr_wakeup"
+        return try {
+            val qs = db.collection(path)
+                .whereEqualTo("userId", uid)
+                .get()
+                .await()
+            for (doc in qs.documents) {
+                val status = doc.getString("status").orEmpty()
+                val docDate = doc.getString("dateKey").orEmpty()
+                if (status == "waiting" && (docDate == dateKey || docDate.isBlank())) {
+                    doc.reference.update(
+                        mapOf(
+                            "status" to "prayed",
+                            "message" to "خلاص صحي ✓",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

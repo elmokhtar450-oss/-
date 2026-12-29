@@ -1,15 +1,20 @@
 package com.example.notifications
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -53,6 +58,15 @@ import kotlinx.coroutines.launch
  */
 class WakePromptActivity : ComponentActivity() {
 
+    private var activeMode: String = MODE_WAKE_PING
+    private var activeDocId: String = ""
+
+    private val closeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            finish()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -63,6 +77,15 @@ class WakePromptActivity : ComponentActivity() {
         val senderName = intent?.getStringExtra(EXTRA_SENDER_NAME) ?: "عضو من الصحبة"
         val prayerLabel = intent?.getStringExtra(EXTRA_PRAYER_LABEL) ?: "الصلاة"
         val message = intent?.getStringExtra(EXTRA_MESSAGE) ?: "أنت صاحي ولا لأ؟"
+        activeMode = mode
+        activeDocId = docId
+
+        ContextCompat.registerReceiver(
+            this,
+            closeReceiver,
+            IntentFilter(ACTION_CLOSE_OVERLAY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -70,7 +93,7 @@ class WakePromptActivity : ComponentActivity() {
 
             SohbaTheme {
                 BackHandler(enabled = mode == MODE_URGENT_ALARM) {
-                    // Alarm must NOT stop until user explicitly taps "صحيت" or "صلّيت الفجر"
+                    // Use Volume Down or tap awake button to silence the alarm
                 }
                 WakePromptContent(
                     mode = mode,
@@ -80,16 +103,26 @@ class WakePromptActivity : ComponentActivity() {
                     onReply = { status ->
                         // Stop the looping alarm sound, vibration, and TTS immediately
                         WakeAlarmService.stop(this@WakePromptActivity)
-                        scope.launch {
-                            when (mode) {
-                                MODE_URGENT_ALARM, MODE_WAKE_PING -> if (docId.isNotBlank()) {
-                                    cloudRepo.replyWakeupPing(docId, status)
-                                }
-                                MODE_PRAYER_REMINDER -> if (docId.isNotBlank() && status == "prayed") {
+                        if (mode == MODE_URGENT_ALARM || mode == MODE_WAKE_PING) {
+                            // One-time-only lock for today + mark request as "خلاص صحي ✓"
+                            FajrWakeHelper.markAwakeAndSyncCloud(
+                                context = this@WakePromptActivity,
+                                pingDocId = docId,
+                                replyStatus = if (status == "prayed") "prayed" else "awake"
+                            )
+                            Toast.makeText(
+                                this@WakePromptActivity,
+                                if (status == "prayed") "تقبل الله صلاة الفجر ✓" else "تم إطفاء المنبه ✓",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            finish()
+                        } else {
+                            scope.launch {
+                                if (mode == MODE_PRAYER_REMINDER && docId.isNotBlank() && status == "prayed") {
                                     cloudRepo.markReminderPrayed(docId)
                                 }
+                                finish()
                             }
-                            finish()
                         }
                     },
                     onDismiss = {
@@ -101,6 +134,24 @@ class WakePromptActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
+            (activeMode == MODE_URGENT_ALARM || activeMode == MODE_WAKE_PING)
+        ) {
+            WakeAlarmService.stop(this)
+            FajrWakeHelper.markAwakeAndSyncCloud(this, activeDocId, "awake")
+            Toast.makeText(this, "تم إطفاء المنبه ✓", Toast.LENGTH_LONG).show()
+            finish()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(closeReceiver) }
+        super.onDestroy()
     }
 
     private fun configureLockScreen() {
@@ -126,6 +177,7 @@ class WakePromptActivity : ComponentActivity() {
         const val EXTRA_SENDER_NAME = "sender_name"
         const val EXTRA_PRAYER_LABEL = "prayer_label"
         const val EXTRA_MESSAGE = "message"
+        const val ACTION_CLOSE_OVERLAY = "com.example.notifications.CLOSE_WAKE_OVERLAY"
 
         const val MODE_WAKE_PING = "wake_ping"
         const val MODE_URGENT_ALARM = "urgent_alarm"
@@ -331,7 +383,7 @@ private fun WakePromptContent(
                             Text("صلّيت الفجر ✓ (إيقاف المنبه)", fontFamily = TajawalFontFamily, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Text(
-                            text = "المنبه لن يتوقف حتى تضغط «صحيت خلاص» أو «صلّيت الفجر»",
+                            text = "اضغط زر خفض الصوت (من داخل أو خارج التطبيق) أو «صحيت خلاص» لإيقاف المنبه مرة واحدة اليوم ✓",
                             fontFamily = TajawalFontFamily,
                             fontSize = 12.sp,
                             color = Color(0xFFFCE6B5).copy(alpha = 0.9f),

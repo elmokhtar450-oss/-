@@ -86,8 +86,6 @@ fun PrayersScreen(
 
     val appTitle = configMap["app_title"] ?: "الصحبة الصالحة"
     val tasksTitle = configMap["tasks_title"] ?: "مهام الصحبة اليومية"
-    val dailyAyahText = configMap["daily_ayah_text"] ?: SeedData.dailyInspirations.first().text
-    val dailyAyahSource = configMap["daily_ayah_source"] ?: SeedData.dailyInspirations.first().source
 
     val hijri = remember(todayDateKey, refreshTick) { PrayerTimesCalculator.getHijriDate() }
     val dailyBundle = remember(todayDateKey, refreshTick) {
@@ -97,11 +95,20 @@ fun PrayersScreen(
         val c = Calendar.getInstance()
         c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
     }
-    val todayInspiration = remember(dailyAyahText, dailyAyahSource, dailyBundle, configMap) {
-        if (configMap["daily_ayah_text"].isNullOrBlank()) {
-            DailyInspiration(1, "آية اليوم", dailyBundle.verse.textAr, dailyBundle.verse.sourceAr)
+    val customAyahText = configMap["daily_ayah_text"]?.trim().orEmpty()
+    val customAyahSource = configMap["daily_ayah_source"]?.trim().orEmpty()
+    val hasCustomAyah = customAyahText.isNotBlank() &&
+        customAyahText != "﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾"
+    val todayInspiration = remember(customAyahText, customAyahSource, hasCustomAyah, dailyBundle) {
+        if (hasCustomAyah) {
+            DailyInspiration(
+                1,
+                "آية اليوم",
+                customAyahText,
+                customAyahSource.ifBlank { "القرآن الكريم" }
+            )
         } else {
-            DailyInspiration(1, "آية اليوم", dailyAyahText, dailyAyahSource)
+            DailyInspiration(1, "آية اليوم", dailyBundle.verse.textAr, dailyBundle.verse.sourceAr)
         }
     }
     var showDailyCard by remember { mutableStateOf(false) }
@@ -139,52 +146,15 @@ fun PrayersScreen(
     val muadhin = SeedData.muadhins.firstOrNull { it.id == prefs.selectedMuadhinId } ?: SeedData.muadhins.first()
 
     val listState = rememberLazyListState()
-    val pullUpToRefreshConnection = remember(isRefreshing) {
-        var bottomOverscroll = 0f
-        var triggered = false
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (source == NestedScrollSource.UserInput && !listState.canScrollForward && available.y < 0f && !isRefreshing) {
-                    bottomOverscroll += -available.y
-                    if (bottomOverscroll >= 140f && !triggered) {
-                        triggered = true
-                        bottomOverscroll = 0f
-                        vm.refreshAppData()
-                    }
-                } else if (available.y >= 0f) {
-                    bottomOverscroll = 0f
-                    triggered = false
-                }
-                return Offset.Zero
-            }
 
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                bottomOverscroll = 0f
-                triggered = false
-                return Velocity.Zero
-            }
-        }
-    }
-
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = { vm.refreshAppData() },
+    LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(pullUpToRefreshConnection),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
         // Greeting & Location Bar
         item {
             Row(
@@ -215,12 +185,6 @@ fun PrayersScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                FilledTonalIconButton(
-                    onClick = { vm.refreshAppData() },
-                    modifier = Modifier.testTag("home_refresh_button")
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "تحديث التطبيق والمحتوى")
                 }
                 Spacer(Modifier.width(4.dp))
                 FilledTonalIconButton(
@@ -943,7 +907,7 @@ fun PrayersScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "${todayInspiration.source} • تتغير يومياً تلقائياً",
+                                text = if (hasCustomAyah) "${todayInspiration.source} • مثبّتة من الإدارة" else "${todayInspiration.source} • تتغير يومياً تلقائياً",
                                 fontFamily = TajawalFontFamily,
                                 fontSize = 12.5.sp,
                                 color = Color(0xFF34564A)
@@ -1017,7 +981,6 @@ fun PrayersScreen(
                     }
                 }
             }
-        }
         }
     }
 

@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -121,6 +122,7 @@ class AdhanPlayerService : Service() {
     private var prepareWatchdog: Runnable? = null
     private var audioStarted = false
     private var fallbackActivated = false
+    private var volumeDownDetector: VolumeDownDetector? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -151,6 +153,14 @@ class AdhanPlayerService : Service() {
             NOTIFICATION_ID,
             buildAdhanNotification(prayerLabel, prayerTimeText, muadhinName)
         )
+
+        // Listen for hardware Volume Down BOTH inside AND outside the app (lockscreen / TikTok / home)
+        volumeDownDetector?.unregister()
+        volumeDownDetector = VolumeDownDetector(this) {
+            Toast.makeText(applicationContext, "تم إيقاف الأذان ✓", Toast.LENGTH_LONG).show()
+            sendBroadcast(Intent(AdhanOverlayActivity.ACTION_CLOSE_OVERLAY).setPackage(packageName))
+            stopAdhanAndSelf()
+        }.also { it.register() }
 
         // Start audio FIRST (or simultaneously) so there is zero lag behind the overlay!
         val cachedFile = AdhanCacheHelper.getCachedFile(this, muadhinId)
@@ -435,6 +445,8 @@ class AdhanPlayerService : Service() {
     }
 
     private fun releaseAll() {
+        volumeDownDetector?.unregister()
+        volumeDownDetector = null
         cancelWatchdog()
         releaseMediaPlayer()
         runCatching { fallbackRingtone?.stop() }

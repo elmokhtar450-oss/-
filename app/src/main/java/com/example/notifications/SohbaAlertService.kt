@@ -94,10 +94,10 @@ class SohbaAlertService : Service() {
             prefs.edit().putBoolean(key, true).apply()
         }
 
-        // 1) Cross-device Prayer Reminders (even when app is closed!)
+        // 1) Cross-device Prayer Reminders — NOTIFICATION ONLY (high-importance heads-up, even when app closed!)
         registrations += db.collection("prayer_reminders")
             .whereEqualTo("receiverUid", uid)
-            .limit(40)
+            .limit(200)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
                 val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
@@ -107,24 +107,21 @@ class SohbaAlertService : Service() {
                     val key = "rem_${rem.id}"
                     if (rem.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
                         markNotified(key)
-                        ReminderNotifier.showWakePromptOverlay(
+                        ReminderNotifier.showNotification(
                             context = this,
+                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
                             notificationId = 4100 + (rem.id.hashCode() and 0x7FFF),
-                            mode = WakePromptActivity.MODE_PRAYER_REMINDER,
-                            docId = rem.id,
-                            senderName = rem.senderName,
-                            prayerLabel = rem.prayerLabel,
-                            title = "قوم يلا صلِّ ${rem.prayerLabel} • ${rem.senderName}",
-                            message = rem.message
+                            title = "تذكير بصلاة ${rem.prayerLabel} • ${rem.senderName}",
+                            body = rem.message.ifBlank { "قوم يلا صلِّ ${rem.prayerLabel} في الصحبة 🤍" }
                         )
                     }
                 }
             }
 
-        // 2) Urgent "صحّيه!" / "أنت صاحي؟" Wake-Up Alarms (NON-STOP full-screen over TikTok/any app!)
+        // 2) Urgent "صحّيه!" Wake-Up Alarms — ONLY during Fajr window AND ONCE per Fajr!
         registrations += db.collection("wakeup_pings")
             .whereEqualTo("receiverUid", uid)
-            .limit(40)
+            .limit(150)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
                 val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
@@ -132,7 +129,13 @@ class SohbaAlertService : Service() {
                     val ping = doc.toObject(CloudWakeupPing::class.java, estimate) ?: continue
                     val createdMs = ping.createdAt?.toDate()?.time ?: System.currentTimeMillis()
                     val key = "wake_${ping.id}"
-                    if (ping.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
+                    if (
+                        ping.status == "pending" &&
+                        createdMs >= cutoffMs &&
+                        !alreadyNotified(key) &&
+                        !FajrWakeHelper.isAwakeToday(this) &&
+                        FajrWakeHelper.isFajrWakeWindowActiveNow(this)
+                    ) {
                         markNotified(key)
                         WakeAlarmService.start(
                             context = this,
@@ -147,7 +150,7 @@ class SohbaAlertService : Service() {
         // 3) Global "مين عايز يصحى" Fajr wake-up requests broadcast
         initialWakeupsSkipped = false
         registrations += db.collection("fajr_wakeup")
-            .limit(50)
+            .limit(80)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
                 if (!initialWakeupsSkipped) {
@@ -162,10 +165,10 @@ class SohbaAlertService : Service() {
                         markNotified(key)
                         ReminderNotifier.showNotification(
                             context = this,
-                            channelId = ReminderNotifier.CHANNEL_PRAYER,
+                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
                             notificationId = 6600 + (entry.id.hashCode() and 0x7FFF),
                             title = "${entry.displayName} عايز يصحى للفجر ⏰",
-                            body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» لتنبيهه لصلاة الفجر 🤍" }
+                            body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» وقت الفجر لتنبيهه 🤍" }
                         )
                     }
                 }
@@ -190,7 +193,7 @@ class SohbaAlertService : Service() {
                         markNotified(key)
                         ReminderNotifier.showNotification(
                             context = this,
-                            channelId = ReminderNotifier.CHANNEL_PRAYER,
+                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
                             notificationId = 7700 + (ann.id.hashCode() and 0x7FFF),
                             title = ann.title.ifBlank { "رسالة من إدارة الصحبة الصالحة" },
                             body = ann.body

@@ -18,6 +18,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -26,7 +27,7 @@ import java.util.Locale
 /**
  * Non-stop urgent wake-up alarm ForegroundService.
  * When someone presses "صحّيه", this wakes the screen over ANY app (e.g., TikTok) or lockscreen,
- * loops a loud alarm tone + continuous vibration + repeating Arabic TTS ("يلا قوم اصحى!"),
+ * loops a loud alarm tone + continuous vibration + repeating Arabic TTS ("يلا اصحى"),
  * and DOES NOT STOP until the user explicitly taps "صحيت" or "صلّيت".
  */
 class WakeAlarmService : Service() {
@@ -39,7 +40,9 @@ class WakeAlarmService : Service() {
     private var vibrator: Vibrator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speakLoop: Runnable? = null
-    private var currentPhrase = "يلا قوم اصحى! حان وقت صلاة الفجر!"
+    private var currentPhrase = "يلا اصحى"
+    private var currentDocId = ""
+    private var volumeDownDetector: VolumeDownDetector? = null
     private var isStopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -53,13 +56,24 @@ class WakeAlarmService : Service() {
 
         isStopped = false
         val docId = intent?.getStringExtra(EXTRA_DOC_ID).orEmpty()
+        currentDocId = docId
         val senderName = intent?.getStringExtra(EXTRA_SENDER_NAME) ?: "صحبة الخير"
-        val message = intent?.getStringExtra(EXTRA_MESSAGE) ?: "يلا قوم اصحى لصلاة الفجر!"
-        currentPhrase = "يلا قوم اصحى! يلا قوم اصحى! $senderName بيصحّيك لصلاة الفجر. $message"
+        val message = intent?.getStringExtra(EXTRA_MESSAGE) ?: "يلا اصحى"
+        currentPhrase = "يلا اصحى"
 
         acquireWakeLock()
         requestAlarmFocus()
         ReminderNotifier.ensureChannels(this)
+
+        // Allow silencing the wake alarm with hardware Volume Down BOTH outside and inside the app
+        volumeDownDetector?.unregister()
+        volumeDownDetector = VolumeDownDetector(this) {
+            isStopped = true
+            FajrWakeHelper.markAwakeAndSyncCloud(applicationContext, currentDocId, "awake")
+            Toast.makeText(applicationContext, "تم إطفاء المنبه ✓", Toast.LENGTH_LONG).show()
+            sendBroadcast(Intent(WakePromptActivity.ACTION_CLOSE_OVERLAY).setPackage(packageName))
+            stopAlarmAndSelf()
+        }.also { it.register() }
 
         val overlayIntent = WakePromptActivity.createIntent(
             context = this,
@@ -192,7 +206,7 @@ class WakeAlarmService : Service() {
                             runCatching {
                                 engine.speak(currentPhrase, TextToSpeech.QUEUE_FLUSH, null, "wake_tts")
                             }
-                            mainHandler.postDelayed(this, 8_500L)
+                            mainHandler.postDelayed(this, 4_000L)
                         }
                     }
                     mainHandler.post(speakLoop!!)
@@ -202,6 +216,8 @@ class WakeAlarmService : Service() {
     }
 
     private fun stopAlarmAndSelf() {
+        volumeDownDetector?.unregister()
+        volumeDownDetector = null
         speakLoop?.let { mainHandler.removeCallbacks(it) }
         speakLoop = null
         runCatching { ringtone?.stop() }

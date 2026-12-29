@@ -26,6 +26,8 @@ import com.example.data.local.*
 import com.example.data.model.AdminRole
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
+import com.example.ui.components.GlobalRefreshContainer
+import com.example.ui.components.GlobalRefreshIconButton
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MosqueEmerald
@@ -41,6 +43,7 @@ fun AdminScreen(
     BackHandler(onBack = onBack)
 
     val prefs by vm.prefs.collectAsState()
+    val isRefreshing by vm.isRefreshing.collectAsState()
     val adhkar by vm.adhkar.collectAsState()
     val quizzes by vm.quizzes.collectAsState()
     val members by vm.members.collectAsState()
@@ -94,6 +97,7 @@ fun AdminScreen(
     var showAddMember by remember { mutableStateOf(false) }
     var managingQuiz by remember { mutableStateOf<QuizEntity?>(null) }
     var pendingBanUser by remember { mutableStateOf<CloudUserProfile?>(null) }
+    var showPurgeAllDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -114,9 +118,15 @@ fun AdminScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { vm.refreshAppData() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "تحديث البيانات")
-                    }
+                    GlobalRefreshIconButton(
+                        isRefreshing = isRefreshing,
+                        onRefresh = {
+                            vm.refreshAppData {
+                                if (isLiveCloudAdmin) cloudVm?.reloadAdminUsers()
+                            }
+                        },
+                        testTag = "admin_refresh_button"
+                    )
                 }
             )
         }
@@ -149,6 +159,15 @@ fun AdminScreen(
                 }
             }
 
+            GlobalRefreshContainer(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    vm.refreshAppData {
+                        if (isLiveCloudAdmin) cloudVm?.reloadAdminUsers()
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
             when (activeTabId) {
                 // Analytics
                 0 -> {
@@ -529,6 +548,24 @@ fun AdminScreen(
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().testTag("admin_users_search")
                                     )
+                                    if (isLiveCloudAdmin) {
+                                        Button(
+                                            onClick = { showPurgeAllDialog = true },
+                                            enabled = !cloudUsersLoading,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.error,
+                                                contentColor = MaterialTheme.colorScheme.onError
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("admin_purge_non_admin_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("حذف جميع الحسابات ما عدا المشرف (el mokhtar)", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -589,6 +626,8 @@ fun AdminScreen(
                             items(filteredUsers, key = { "world_u_${it.userId.ifBlank { it.id }}" }) { u ->
                                 val targetUid = u.userId.ifBlank { u.id }
                                 val isFemale = u.gender == "female"
+                                val isAdminAccount = u.email.equals(com.example.data.cloud.CloudConstants.ADMIN_BOOTSTRAP_EMAIL, ignoreCase = true) ||
+                                    targetUid == cloudVm?.uid
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
                                     color = if (u.activeAccount) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
@@ -657,7 +696,7 @@ fun AdminScreen(
                                         ) {
                                             Button(
                                                 onClick = { pendingBanUser = u },
-                                                enabled = u.activeAccount,
+                                                enabled = u.activeAccount && !isAdminAccount,
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = MaterialTheme.colorScheme.error,
                                                     contentColor = MaterialTheme.colorScheme.onError
@@ -1128,6 +1167,7 @@ fun AdminScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1300,6 +1340,40 @@ fun AdminScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingBanUser = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // Confirm Permanent Purge of ALL non-admin accounts
+    if (showPurgeAllDialog) {
+        val nonAdminCount = cloudUsers.count {
+            val id = it.userId.ifBlank { it.id }
+            !it.email.equals(com.example.data.cloud.CloudConstants.ADMIN_BOOTSTRAP_EMAIL, ignoreCase = true) &&
+                id != cloudVm?.uid
+        }
+        AlertDialog(
+            onDismissRequest = { showPurgeAllDialog = false },
+            icon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("حذف جميع الحسابات ما عدا المشرف؟", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Text(
+                    "سيتم حذف جميع الحسابات المسجلة نهائياً ($nonAdminCount حساب ظاهر حالياً) مع كامل بياناتها من الصحبة والإيقاظ والتذكيرات والختمة، والإبقاء فقط على حساب المشرف (el mokhtar / elmokhtar450@gmail.com). هذا الإجراء لا يمكن التراجع عنه."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPurgeAllDialog = false
+                        cloudVm?.adminDeleteAllNonAdminUsers()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("نعم، احذف الكل ما عدا المشرف") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPurgeAllDialog = false }) { Text("إلغاء") }
             }
         )
     }

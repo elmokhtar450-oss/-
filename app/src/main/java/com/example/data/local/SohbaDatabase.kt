@@ -52,8 +52,8 @@ abstract class SohbaDatabase : RoomDatabase() {
             AppConfigEntity("whatsapp_url", "رابط جروب الواتساب الرسمي", DEFAULT_WHATSAPP_URL, "الترحيب"),
             AppConfigEntity("home_subtitle", "وصف الهيدر في الرئيسية", "رفيقك اليومي للثبات على الطاعة", "الرئيسية"),
             AppConfigEntity("tasks_title", "عنوان قسم المهام اليومية", "مهام الصحبة اليومية", "الرئيسية"),
-            AppConfigEntity("daily_ayah_text", "نص آية / حكمة اليوم", "﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾", "الرئيسية"),
-            AppConfigEntity("daily_ayah_source", "مصدر آية / حكمة اليوم", "سورة الرعد • الآية ٢٨", "الرئيسية"),
+            AppConfigEntity("daily_ayah_text", "نص آية / حكمة اليوم (اتركه فارغاً للتجدد اليومي)", "", "الرئيسية"),
+            AppConfigEntity("daily_ayah_source", "مصدر آية / حكمة اليوم (اتركه فارغاً للتجدد اليومي)", "", "الرئيسية"),
             AppConfigEntity("default_nudge_text", "رسالة النكزة الافتراضية", "يلا قوم نصلي يا بطل، الصلاة خير! 🤍", "الصحبة"),
             AppConfigEntity(
                 "fajr_wakeup_msg",

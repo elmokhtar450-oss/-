@@ -14,7 +14,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -49,6 +51,8 @@ import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.CloudWakeupPing
 import com.example.data.local.SohbaDatabase
 import com.example.data.model.PrayerStatus
+import com.example.data.model.PrayerType
+import com.example.notifications.FajrWakeHelper
 import com.example.notifications.ReminderNotifier
 import com.example.notifications.SohbaAlertService
 import com.example.notifications.WakeAlarmService
@@ -57,11 +61,14 @@ import com.example.ui.CloudSyncViewModel
 import com.example.ui.MainTab
 import com.example.ui.SohbaViewModel
 import com.example.ui.SubScreen
+import com.example.ui.components.GlobalRefreshContainer
+import com.example.ui.components.GlobalRefreshIconButton
 import com.example.ui.screens.*
 import com.example.ui.theme.MosqueEmerald
 import com.example.ui.theme.SohbaTheme
 import com.example.util.AudioHelper
 import com.example.util.AudioPlaybackState
+import com.example.util.PrayerTimesCalculator
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -195,6 +202,18 @@ class MainActivity : ComponentActivity() {
                             val pendingReminders by cloudVm.pendingIncomingReminders.collectAsState()
                             val pendingWakeupPings by cloudVm.pendingWakeupPings.collectAsState()
                             val todayPrayers by vm.todayPrayers.collectAsState()
+                            val schedule by vm.schedule.collectAsState()
+                            val tick by vm.tick.collectAsState()
+                            val todayDateKey by vm.todayDateKey.collectAsState()
+                            val nowMin = remember(tick) { FajrWakeHelper.currentMinutesOfDay() }
+                            val isFajrWindowOpen = remember(schedule, nowMin) {
+                                FajrWakeHelper.isFajrWakeWindowActive(schedule, nowMin)
+                            }
+
+                            // Keep cached Fajr/Sunrise minutes synced for background SohbaAlertService
+                            LaunchedEffect(schedule, todayDateKey) {
+                                FajrWakeHelper.cacheFajrWindow(context, schedule)
+                            }
 
                             val mergedConfig = remember(localConfigMap, cloudConfigMap) {
                                 localConfigMap + cloudConfigMap
@@ -221,7 +240,7 @@ class MainActivity : ComponentActivity() {
                                 context.getSharedPreferences("sohba_notified_alerts", Context.MODE_PRIVATE)
                             }
 
-                            // Notify & show full-screen overlay on newly arrived cross-device prayer reminders (deduped with SohbaAlertService)
+                            // Cross-device prayer reminders — NOTIFICATION ONLY (no full-screen overlay!)
                             LaunchedEffect(pendingReminders, userProfile?.activeAccount) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
                                 val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
@@ -230,23 +249,21 @@ class MainActivity : ComponentActivity() {
                                     val createdMs = rem.createdAt?.toDate()?.time ?: System.currentTimeMillis()
                                     if (rem.id.isNotBlank() && createdMs >= cutoffMs && !alertPrefs.getBoolean(key, false)) {
                                         alertPrefs.edit().putBoolean(key, true).apply()
-                                        ReminderNotifier.showWakePromptOverlay(
+                                        ReminderNotifier.showNotification(
                                             context = context,
+                                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
                                             notificationId = 4100 + (rem.id.hashCode() and 0x7FFF),
-                                            mode = WakePromptActivity.MODE_PRAYER_REMINDER,
-                                            docId = rem.id,
-                                            senderName = rem.senderName,
-                                            prayerLabel = rem.prayerLabel,
-                                            title = "قوم يلا صلِّ ${rem.prayerLabel} في الصحبة • ${rem.senderName}",
-                                            message = rem.message
+                                            title = "تذكير بصلاة ${rem.prayerLabel} • ${rem.senderName}",
+                                            body = rem.message.ifBlank { "قوم يلا صلِّ ${rem.prayerLabel} في الصحبة 🤍" }
                                         )
                                     }
                                 }
                             }
 
-                            // Fire NON-STOP full-screen wake alarm on newly arrived wake pings (deduped with SohbaAlertService)
-                            LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount) {
+                            // Fire NON-STOP full-screen wake alarm ONLY during Fajr window AND ONCE per Fajr!
+                            LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount, isFajrWindowOpen) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
+                                if (!isFajrWindowOpen || FajrWakeHelper.isAwakeToday(context)) return@LaunchedEffect
                                 val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
                                 pendingWakeupPings.forEach { ping ->
                                     val key = "wake_${ping.id}"
@@ -281,10 +298,10 @@ class MainActivity : ComponentActivity() {
                                         alertPrefs.edit().putBoolean(key, true).apply()
                                         ReminderNotifier.showNotification(
                                             context = context,
-                                            channelId = ReminderNotifier.CHANNEL_PRAYER,
+                                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
                                             notificationId = 6600 + (entry.id.hashCode() and 0x7FFF),
                                             title = "${entry.displayName} عايز يصحى للفجر ⏰",
-                                            body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» لتنبيهه لصلاة الفجر 🤍" }
+                                            body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» وقت الفجر لتنبيهه 🤍" }
                                         )
                                     }
                                 }
@@ -355,12 +372,29 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 else -> {
+                                    val visibleWakeups = if (isFajrWindowOpen && !FajrWakeHelper.isAwakeToday(context)) {
+                                        pendingWakeupPings
+                                    } else emptyList()
                                     SohbaRootApp(
                                         vm = vm,
                                         cloudVm = cloudVm,
                                         pendingReminders = pendingReminders,
-                                        pendingWakeupPings = pendingWakeupPings
+                                        pendingWakeupPings = visibleWakeups
                                     )
+                                    val pastUnloggedPrayers = remember(schedule, todayPrayers, nowMin) {
+                                        PrayerType.entries.filter { p ->
+                                            p.isTrackable &&
+                                                (schedule.timesMinutes[p] ?: Int.MAX_VALUE) <= nowMin &&
+                                                todayPrayers.firstOrNull { it.prayerKey == p.key }?.let {
+                                                    PrayerStatus.fromKey(it.statusKey) == PrayerStatus.PENDING
+                                                } != false
+                                        }
+                                    }
+                                    val missedBatchKey = remember(todayDateKey, pastUnloggedPrayers) {
+                                        "$todayDateKey:" + pastUnloggedPrayers.joinToString(",") { it.key }
+                                    }
+                                    var dismissedMissedBatchKey by remember { mutableStateOf<String?>(null) }
+
                                     if (!notifGranted && subScreen == SubScreen.None) {
                                         NotificationGateDialog(
                                             showOpenSettings = notifDenialCount >= 1 || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -403,6 +437,25 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onCopyLink = { vm.showToast("تم نسخ رابط جروب الواتساب بنجاح") },
                                             onDismiss = { vm.dismissWelcome() }
+                                        )
+                                    } else if (
+                                        notifGranted &&
+                                        !prefs.showWelcomeAfterLogin &&
+                                        subScreen == SubScreen.None &&
+                                        pastUnloggedPrayers.isNotEmpty() &&
+                                        dismissedMissedBatchKey != missedBatchKey
+                                    ) {
+                                        MissedPrayersLogDialog(
+                                            prayers = pastUnloggedPrayers,
+                                            timeLabelFor = { p ->
+                                                PrayerTimesCalculator.formatMinutes12h(schedule.timesMinutes[p] ?: 0)
+                                            },
+                                            onLogPrayer = { p, status ->
+                                                vm.logPrayer(p, status)
+                                            },
+                                            onDismiss = {
+                                                dismissedMissedBatchKey = missedBatchKey
+                                            }
                                         )
                                     }
                                 }
@@ -491,6 +544,108 @@ private fun BannedAccountScreen(
             }
         }
     }
+}
+
+@Composable
+private fun MissedPrayersLogDialog(
+    prayers: List<PrayerType>,
+    timeLabelFor: (PrayerType) -> String,
+    onLogPrayer: (PrayerType, PrayerStatus) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                Icons.Rounded.TaskAlt,
+                contentDescription = null,
+                tint = MosqueEmerald,
+                modifier = Modifier.size(38.dp)
+            )
+        },
+        title = {
+            Text(
+                "تسجيل الصلوات التي أذّنت اليوم",
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "هذه الصلوات حان وقتها اليوم ولم تسجلها بعد — سجّلها الآن بضغطة واحدة:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                prayers.forEach { prayer ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "صلاة ${prayer.labelAr}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    "أذّنت ${timeLabelFor(prayer)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = { onLogPrayer(prayer, PrayerStatus.ON_TIME) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("catchup_ontime_${prayer.key}")
+                                ) {
+                                    Text("صلّيتها ✓", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                FilledTonalButton(
+                                    onClick = { onLogPrayer(prayer, PrayerStatus.IN_MOSQUE) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("catchup_mosque_${prayer.key}")
+                                ) {
+                                    Text("جماعة", fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onLogPrayer(prayer, PrayerStatus.MISSED) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("catchup_missed_${prayer.key}")
+                                ) {
+                                    Text("فاتتني", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("catchup_later_btn")
+            ) {
+                Text("لاحقاً", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -591,7 +746,14 @@ private fun SohbaRootApp(
     val subScreen by vm.subScreen.collectAsState()
     val toast by vm.toastMessage.collectAsState()
     val audioState by vm.audioState.collectAsState()
+    val isRefreshing by vm.isRefreshing.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val doGlobalRefresh: () -> Unit = {
+        vm.refreshAppData {
+            if (cloudVm.isCloudAdmin) cloudVm.reloadAdminUsers()
+        }
+    }
 
     LaunchedEffect(toast) {
         toast?.let {
@@ -619,15 +781,51 @@ private fun SohbaRootApp(
                         val cloudAnnouncements by cloudVm.announcements.collectAsState()
                         var dismissedAnnId by remember { mutableStateOf<String?>(null) }
                         val latestAnn = cloudAnnouncements.firstOrNull { it.activeAnnouncement && it.id != dismissedAnnId }
+                        val barTitle = when (currentTab) {
+                            MainTab.PRAYERS -> "الصُحْبَة الصَّالِحَة"
+                            MainTab.QURAN -> "القرآن الكريم"
+                            MainTab.ADHKAR -> "اليوميات والبرنامج"
+                            MainTab.SOHBA -> "الصحبة الصالحة"
+                            MainTab.PROFILE -> "حسابي"
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .then(
-                                    if (pendingReminders.isNotEmpty() || pendingWakeupPings.isNotEmpty() || latestAnn != null) {
-                                        Modifier.statusBarsPadding()
-                                    } else Modifier
-                                )
+                                .statusBarsPadding()
                         ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                tonalElevation = 1.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp)
+                                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = barTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    GlobalRefreshIconButton(
+                                        isRefreshing = isRefreshing,
+                                        onRefresh = doGlobalRefresh,
+                                        testTag = "global_refresh_button"
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
                             AnimatedVisibility(
                                 visible = latestAnn != null && pendingReminders.isEmpty() && pendingWakeupPings.isEmpty(),
                                 enter = expandVertically() + fadeIn(),
@@ -766,7 +964,11 @@ private fun SohbaRootApp(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 FilledTonalButton(
-                                                    onClick = { cloudVm.replyWakeupPing(topPing, "awake") },
+                                                    onClick = {
+                                                        WakeAlarmService.stop(context)
+                                                        FajrWakeHelper.markAwakeToday(context)
+                                                        cloudVm.replyWakeupPing(topPing, "awake")
+                                                    },
                                                     contentPadding = PaddingValues(horizontal = 8.dp),
                                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("banner_wakeup_awake_btn")
                                                 ) {
@@ -774,6 +976,8 @@ private fun SohbaRootApp(
                                                 }
                                                 Button(
                                                     onClick = {
+                                                        WakeAlarmService.stop(context)
+                                                        FajrWakeHelper.markAwakeToday(context)
                                                         cloudVm.replyWakeupPing(topPing, "prayed") {
                                                             vm.logPrayerByKey("fajr")
                                                         }
@@ -869,27 +1073,33 @@ private fun SohbaRootApp(
                                 }
                             }
                         }
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.TopCenter
+                        GlobalRefreshContainer(
+                            isRefreshing = isRefreshing,
+                            onRefresh = doGlobalRefresh,
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            val contentMod = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
-                            AnimatedContent(
-                                targetState = currentTab,
-                                transitionSpec = {
-                                    (fadeIn() + slideInHorizontally { it / 12 }) togetherWith
-                                        (fadeOut() + slideOutHorizontally { -it / 12 })
-                                },
-                                label = "tab_transition"
-                            ) { tab ->
-                                when (tab) {
-                                    MainTab.PRAYERS -> PrayersScreen(vm, contentMod)
-                                    MainTab.QURAN -> QuranScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
-                                    MainTab.ADHKAR -> AdhkarScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
-                                    MainTab.SOHBA -> SohbaScreen(vm = vm, cloudVm = cloudVm, modifier = contentMod)
-                                    MainTab.PROFILE -> ProfileScreen(vm, contentMod)
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                val contentMod = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 760.dp)
+                                AnimatedContent(
+                                    targetState = currentTab,
+                                    transitionSpec = {
+                                        (fadeIn() + slideInHorizontally { it / 12 }) togetherWith
+                                            (fadeOut() + slideOutHorizontally { -it / 12 })
+                                    },
+                                    label = "tab_transition"
+                                ) { tab ->
+                                    when (tab) {
+                                        MainTab.PRAYERS -> PrayersScreen(vm, contentMod)
+                                        MainTab.QURAN -> QuranScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
+                                        MainTab.ADHKAR -> AdhkarScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
+                                        MainTab.SOHBA -> SohbaScreen(vm = vm, cloudVm = cloudVm, modifier = contentMod)
+                                        MainTab.PROFILE -> ProfileScreen(vm, contentMod)
+                                    }
                                 }
                             }
                         }

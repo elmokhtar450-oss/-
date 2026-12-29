@@ -528,6 +528,25 @@ class CloudSyncViewModel(
         }
     }
 
+    fun adminDeleteAllNonAdminUsers(onDone: () -> Unit = {}) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المشرف الأساسي أولاً"
+            return
+        }
+        viewModelScope.launch {
+            _adminUsersLoading.value = true
+            val res = repo.adminDeleteAllNonAdminUsers(uid, userEmail)
+            res.onSuccess { count ->
+                _feedbackMessage.value = "تم حذف $count حساب نهائياً والإبقاء على حساب المشرف فقط ✓"
+                reloadAdminUsers()
+                onDone()
+            }.onFailure { e ->
+                _adminUsersLoading.value = false
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
     fun postFajrWakeupGlobal(message: String, status: String = "waiting") {
         val prof = userProfile.value ?: return
         val safeName = prof.publicDisplayLabel()
@@ -545,14 +564,39 @@ class CloudSyncViewModel(
         }
     }
 
+    fun isMemberAwakeToday(targetUid: String): Boolean {
+        val today = CloudConstants.todayDateKey()
+        val wokeFromList = fajrWakeups.value.any {
+            it.userId == targetUid && it.dateKey == today &&
+                (it.status == "prayed" || it.message.contains("خلاص صحي"))
+        }
+        val wokeFromPing = sentWakeupPings.value.any {
+            it.receiverUid == targetUid && it.dateKey == today &&
+                it.status in listOf("awake", "prayed")
+        }
+        val prayedFajr = sohbaDirectory.value.any {
+            it.userId == targetUid && it.hasPrayedToday("fajr", today)
+        }
+        return wokeFromList || wokeFromPing || prayedFajr
+    }
+
     fun sendUrgentWakeupAlarm(
         receiverUid: String,
         receiverName: String,
-        customMessage: String = ""
+        customMessage: String = "",
+        isFajrWindowOpen: Boolean = true
     ) {
         if (receiverUid.isBlank()) return
         if (receiverUid == uid) {
             _feedbackMessage.value = "لا يمكنك إرسال منبه لنفسك"
+            return
+        }
+        if (!isFajrWindowOpen) {
+            _feedbackMessage.value = "ميزة «أنت صاحي / صحّيه» متاحة وقت صلاة الفجر فقط وتُفتح تلقائياً عند أذان الفجر"
+            return
+        }
+        if (isMemberAwakeToday(receiverUid)) {
+            _feedbackMessage.value = "$receiverName خلاص صحي اليوم ✓ — لا يمكن إرسال منبه مرة أخرى"
             return
         }
         val myName = myPublicLabel()
@@ -573,10 +617,19 @@ class CloudSyncViewModel(
 
     fun sendWakeupPing(
         receiver: CloudSohbaMember,
-        message: String = "يلا قوم اصحى! أنت صاحي ولا لأ عشان صلاة الفجر؟ ⏰"
+        message: String = "يلا قوم اصحى! أنت صاحي ولا لأ عشان صلاة الفجر؟ ⏰",
+        isFajrWindowOpen: Boolean = true
     ) {
-        val myName = myPublicLabel()
+        if (!isFajrWindowOpen) {
+            _feedbackMessage.value = "ميزة «أنت صاحي؟» متاحة وقت صلاة الفجر فقط وتُفتح تلقائياً عند أذان الفجر"
+            return
+        }
         val receiverLabel = receiver.publicDisplayLabel()
+        if (isMemberAwakeToday(receiver.userId)) {
+            _feedbackMessage.value = "$receiverLabel خلاص صحي اليوم ✓ — لا يمكن إرسال منبه مرة أخرى"
+            return
+        }
+        val myName = myPublicLabel()
         viewModelScope.launch {
             val res = repo.sendWakeupPing(
                 senderUid = uid,
@@ -595,9 +648,12 @@ class CloudSyncViewModel(
         viewModelScope.launch {
             val res = repo.replyWakeupPing(ping.id, status)
             res.onSuccess {
+                if (status == "awake" || status == "prayed") {
+                    repo.markMyFajrWakeupsAwake(uid, CloudConstants.todayDateKey())
+                }
                 if (status == "prayed") onPrayedLocally()
                 val label = when (status) {
-                    "awake" -> "تم إبلاغ ${ping.senderName} إنك صاحي ☀️"
+                    "awake" -> "تم إبلاغ ${ping.senderName} إنك صاحي ✓ — لن يصلك منبه آخر اليوم"
                     "prayed" -> "تقبل الله الفجر! تم إبلاغ ${ping.senderName} ✓"
                     else -> "تم إبلاغ ${ping.senderName} إنك نايم شوية 😴"
                 }

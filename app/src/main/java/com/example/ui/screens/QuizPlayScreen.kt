@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.QuizEntity
 import com.example.data.local.QuizQuestionEntity
 import com.example.ui.SohbaViewModel
+import com.example.ui.components.GlobalRefreshContainer
+import com.example.ui.components.GlobalRefreshIconButton
 import com.example.ui.components.ProgressRing
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.MissedAmber
@@ -37,6 +39,7 @@ fun QuizPlayScreen(
     onExit: () -> Unit
 ) {
     BackHandler(onBack = onExit)
+    val isRefreshing by vm.isRefreshing.collectAsState()
 
     var qIndex by remember { mutableIntStateOf(0) }
     var selectedOption by remember(qIndex) { mutableStateOf<Int?>(null) }
@@ -65,15 +68,28 @@ fun QuizPlayScreen(
                     IconButton(onClick = onExit) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "خروج من المسابقة")
                     }
+                },
+                actions = {
+                    GlobalRefreshIconButton(
+                        isRefreshing = isRefreshing,
+                        onRefresh = { vm.refreshAppData() },
+                        testTag = "quiz_refresh_button"
+                    )
                 }
             )
         }
     ) { padding ->
+        GlobalRefreshContainer(
+            isRefreshing = isRefreshing,
+            onRefresh = { vm.refreshAppData() },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
         if (finished || currentQ == null) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
                     .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
@@ -95,7 +111,6 @@ fun QuizPlayScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -208,6 +223,7 @@ fun QuizPlayScreen(
                     Text(if (qIndex < questions.lastIndex) "السؤال التالي" else "عرض النتيجة")
                 }
             }
+        }
         }
     }
 }

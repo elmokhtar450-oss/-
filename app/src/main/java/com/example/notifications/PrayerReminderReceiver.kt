@@ -21,6 +21,7 @@ import com.example.R
 
 object ReminderNotifier {
     const val CHANNEL_PRAYER = "sohba_prayer_channel"
+    const val CHANNEL_SOHBA_REMINDER = "sohba_prayer_reminder_v2"
     const val CHANNEL_ADHAN = "sohba_adhan_overlay_channel"
     const val CHANNEL_WAKE_PROMPT = "sohba_wake_prompt_channel"
     const val CHANNEL_WAKE_ALARM = "sohba_wake_alarm_channel"
@@ -53,6 +54,25 @@ object ReminderNotifier {
                 description = context.getString(R.string.prayer_channel_desc)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 450, 200, 450, 200, 450)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            }
+            val sohbaReminderChannel = NotificationChannel(
+                CHANNEL_SOHBA_REMINDER,
+                "إشعارات تذكير الصلاة من الصحبة",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "إشعارات فورية مع صوت واهتزاز عند إرسال تذكير بصلاة أو رسالة من الإدارة"
+                enableVibration(true)
+                enableLights(true)
+                setShowBadge(true)
+                vibrationPattern = longArrayOf(0, 450, 200, 450)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setSound(
                     RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
@@ -125,6 +145,7 @@ object ReminderNotifier {
                 enableVibration(true)
             }
             manager.createNotificationChannel(prayerChannel)
+            manager.createNotificationChannel(sohbaReminderChannel)
             manager.createNotificationChannel(adhanChannel)
             manager.createNotificationChannel(wakeChannel)
             manager.createNotificationChannel(wakeAlarmChannel)
@@ -157,16 +178,23 @@ object ReminderNotifier {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val isHigh = channelId == CHANNEL_PRAYER ||
+            channelId == CHANNEL_SOHBA_REMINDER ||
+            channelId == CHANNEL_ADHAN ||
+            channelId == CHANNEL_WAKE_PROMPT
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(
-                if (channelId == CHANNEL_PRAYER || channelId == CHANNEL_ADHAN || channelId == CHANNEL_WAKE_PROMPT)
-                    NotificationCompat.PRIORITY_HIGH
-                else NotificationCompat.PRIORITY_DEFAULT
-            )
+            .setPriority(if (isHigh) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(if (isHigh) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_SOCIAL)
+            .apply {
+                if (isHigh) {
+                    setDefaults(NotificationCompat.DEFAULT_ALL)
+                    setVibrate(longArrayOf(0, 450, 200, 450))
+                }
+            }
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentPending)
             .setAutoCancel(true)
