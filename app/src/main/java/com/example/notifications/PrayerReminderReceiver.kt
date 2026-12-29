@@ -18,6 +18,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import java.util.Calendar
 
 object ReminderNotifier {
     const val CHANNEL_PRAYER = "sohba_prayer_channel"
@@ -384,6 +385,85 @@ object ReminderNotifier {
         }
     }
 
+    const val REQ_AUTO_FAJR_WAKE = 6400
+    const val AUTO_FAJR_WAKE_MINUTES_BEFORE = 10
+
+    /**
+     * Computes the exact next epoch millis for (Fajr - minutesBefore).
+     * Handles midnight wraparound (e.g. Fajr at 00:05 -> 23:55) and rolls to
+     * tomorrow if today's trigger time has already passed.
+     */
+    fun nextAutoFajrWakeTriggerMillis(
+        fajrMinutesOfDay: Int,
+        minutesBefore: Int = AUTO_FAJR_WAKE_MINUTES_BEFORE,
+        nowCal: Calendar = Calendar.getInstance()
+    ): Long {
+        val wakeMin = ((fajrMinutesOfDay - minutesBefore) % 1440 + 1440) % 1440
+        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        val targetCal = (nowCal.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, wakeMin / 60)
+            set(Calendar.MINUTE, wakeMin % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (wakeMin <= nowMin) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        return targetCal.timeInMillis
+    }
+
+    /**
+     * Arms the automatic daily full-screen WakeAlarmService 10 minutes before Fajr
+     * for EVERY user using setAlarmClock so it wakes the phone from Doze/lockscreen
+     * and pops over any other app just like "أنت صاحي / صحّيه".
+     */
+    fun scheduleAutoFajrWakeAlarm(
+        context: Context,
+        fajrMinutesOfDay: Int,
+        minutesBefore: Int = AUTO_FAJR_WAKE_MINUTES_BEFORE
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val triggerAtMillis = nextAutoFajrWakeTriggerMillis(fajrMinutesOfDay, minutesBefore)
+        val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
+            putExtra("isAutoFajrWake", true)
+            putExtra("fajrMinutes", fajrMinutesOfDay)
+            putExtra("minutesBefore", minutesBefore)
+            putExtra("id", REQ_AUTO_FAJR_WAKE)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            REQ_AUTO_FAJR_WAKE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val showIntent = WakePromptActivity.createIntent(
+            context = context,
+            mode = WakePromptActivity.MODE_URGENT_ALARM,
+            docId = "",
+            senderName = "الصُحْبَة الصَّالِحَة",
+            prayerLabel = "الفجر",
+            message = "باقي ١٠ دقايق على أذان الفجر — يلا اصحى وتوضأ 🤍"
+        )
+        val showPending = PendingIntent.getActivity(
+            context,
+            REQ_AUTO_FAJR_WAKE + 1,
+            showIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching {
+            val info = AlarmManager.AlarmClockInfo(triggerAtMillis, showPending)
+            alarmManager.setAlarmClock(info, pending)
+        }.onFailure {
+            runCatching {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }.onFailure {
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+                }
+            }
+        }
+    }
+
     fun cancelHalfHourDhikr(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, PrayerReminderReceiver::class.java)
@@ -399,8 +479,38 @@ object ReminderNotifier {
 
 class PrayerReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val isAutoFajrWake = intent.getBooleanExtra("isAutoFajrWake", false)
         val isAdhanTime = intent.getBooleanExtra("isAdhanTime", false)
         val isHalfHourDhikr = intent.getBooleanExtra("isHalfHourDhikr", false)
+
+        if (isAutoFajrWake) {
+            val fajrMin = intent.getIntExtra("fajrMinutes", 4 * 60 + 45)
+            val minutesBefore = intent.getIntExtra("minutesBefore", ReminderNotifier.AUTO_FAJR_WAKE_MINUTES_BEFORE)
+
+            // Re-arm for tomorrow immediately so every single day triggers automatically
+            ReminderNotifier.scheduleAutoFajrWakeAlarm(context, fajrMin, minutesBefore)
+
+            // Skip only if user already explicitly marked awake/prayed today
+            if (FajrWakeHelper.isAwakeToday(context)) return
+
+            runCatching {
+                val pm = context.getSystemService(PowerManager::class.java)
+                @Suppress("DEPRECATION")
+                val wl = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                    "sohba:auto_fajr_wake_rx_wl"
+                )
+                wl?.acquire(15_000L)
+            }
+
+            WakeAlarmService.start(
+                context = context,
+                docId = "",
+                senderName = "الصُحْبَة الصَّالِحَة",
+                message = "باقي $minutesBefore دقايق على أذان الفجر — يلا اصحى وتوضأ 🤍"
+            )
+            return
+        }
 
         if (isAdhanTime) {
             val prayerLabel = intent.getStringExtra("prayerLabel") ?: "الصلاة"

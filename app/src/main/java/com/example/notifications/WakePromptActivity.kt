@@ -142,7 +142,7 @@ class WakePromptActivity : ComponentActivity() {
         ) {
             WakeAlarmService.stop(this)
             FajrWakeHelper.markAwakeAndSyncCloud(this, activeDocId, "awake")
-            Toast.makeText(this, "تم إطفاء المنبه ✓", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "تم إطفاء المنبه وتسجيل إنك صحيت خلاص ✓", Toast.LENGTH_LONG).show()
             finish()
             return true
         }

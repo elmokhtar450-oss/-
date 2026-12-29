@@ -36,23 +36,27 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val p = UserPreferences(context).state.first()
+                val city = CityPresets.firstOrNull { it.id == p.cityId } ?: CityPresets.first()
+                val lat = if (p.useGps) p.gpsLat else city.lat
+                val lon = if (p.useGps) p.gpsLon else city.lon
+                val nowCal = Calendar.getInstance()
+                val tz = if (p.useGps) {
+                    nowCal.timeZone.getOffset(nowCal.timeInMillis) / 3_600_000.0
+                } else {
+                    PrayerTimesCalculator.tzOffsetHours(city.timeZoneId, nowCal)
+                }
+                val sched = PrayerTimesCalculator.calculate(
+                    lat = lat,
+                    lon = lon,
+                    tzOffsetHours = tz,
+                    method = CalculationMethod.fromKey(p.calculationMethod),
+                    calendar = nowCal
+                )
+                // Always arm automatic 10-minutes-before-Fajr full-screen wake alarm for EVERY user
+                sched.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
+                    ReminderNotifier.scheduleAutoFajrWakeAlarm(context, fajrMin)
+                }
                 if (p.prayerNotificationsEnabled) {
-                    val city = CityPresets.firstOrNull { it.id == p.cityId } ?: CityPresets.first()
-                    val lat = if (p.useGps) p.gpsLat else city.lat
-                    val lon = if (p.useGps) p.gpsLon else city.lon
-                    val nowCal = Calendar.getInstance()
-                    val tz = if (p.useGps) {
-                        nowCal.timeZone.getOffset(nowCal.timeInMillis) / 3_600_000.0
-                    } else {
-                        PrayerTimesCalculator.tzOffsetHours(city.timeZoneId, nowCal)
-                    }
-                    val sched = PrayerTimesCalculator.calculate(
-                        lat = lat,
-                        lon = lon,
-                        tzOffsetHours = tz,
-                        method = CalculationMethod.fromKey(p.calculationMethod),
-                        calendar = nowCal
-                    )
                     val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
                         ?: SeedData.muadhins.first()
                     val fallback = if (muadhin.id == "makkah") {

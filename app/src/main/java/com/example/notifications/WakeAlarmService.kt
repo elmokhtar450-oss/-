@@ -70,7 +70,7 @@ class WakeAlarmService : Service() {
         volumeDownDetector = VolumeDownDetector(this) {
             isStopped = true
             FajrWakeHelper.markAwakeAndSyncCloud(applicationContext, currentDocId, "awake")
-            Toast.makeText(applicationContext, "تم إطفاء المنبه ✓", Toast.LENGTH_LONG).show()
+            Toast.makeText(applicationContext, "تم إطفاء المنبه وتسجيل إنك صحيت خلاص ✓", Toast.LENGTH_LONG).show()
             sendBroadcast(Intent(WakePromptActivity.ACTION_CLOSE_OVERLAY).setPackage(packageName))
             stopAlarmAndSelf()
         }.also { it.register() }

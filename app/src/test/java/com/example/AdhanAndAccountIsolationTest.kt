@@ -131,4 +131,52 @@ class AdhanAndAccountIsolationTest {
         }
         assertEquals(listOf(PrayerType.ASR), pastUnloggedForA)
     }
+
+    @Test
+    fun `auto fajr wake alarm schedules exactly 10 minutes before fajr with rollover`() {
+        // Same day: now is 03:00, Fajr is 05:00 -> trigger today at 04:50
+        val earlyCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 3, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val triggerSameDay = com.example.notifications.ReminderNotifier.nextAutoFajrWakeTriggerMillis(
+            fajrMinutesOfDay = 5 * 60,
+            minutesBefore = 10,
+            nowCal = earlyCal
+        )
+        val sameDayCal = java.util.Calendar.getInstance().apply { timeInMillis = triggerSameDay }
+        assertEquals(29, sameDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(4, sameDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(50, sameDayCal.get(java.util.Calendar.MINUTE))
+
+        // After Fajr - 10: now is 04:50, Fajr is 05:00 -> roll to tomorrow at 04:50
+        val passedCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 4, 50, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val triggerNextDay = com.example.notifications.ReminderNotifier.nextAutoFajrWakeTriggerMillis(
+            fajrMinutesOfDay = 5 * 60,
+            minutesBefore = 10,
+            nowCal = passedCal
+        )
+        val nextDayCal = java.util.Calendar.getInstance().apply { timeInMillis = triggerNextDay }
+        assertEquals(30, nextDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(4, nextDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(50, nextDayCal.get(java.util.Calendar.MINUTE))
+
+        // Midnight wraparound: Fajr is 00:05, now is 22:00 -> 23:55 same evening
+        val lateCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 22, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val triggerWrap = com.example.notifications.ReminderNotifier.nextAutoFajrWakeTriggerMillis(
+            fajrMinutesOfDay = 5,
+            minutesBefore = 10,
+            nowCal = lateCal
+        )
+        val wrapCal = java.util.Calendar.getInstance().apply { timeInMillis = triggerWrap }
+        assertEquals(29, wrapCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(23, wrapCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(55, wrapCal.get(java.util.Calendar.MINUTE))
+    }
 }

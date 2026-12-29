@@ -14,7 +14,9 @@ import com.example.data.model.*
 import com.example.notifications.AdhanAudioResolver
 import com.example.notifications.AdhanCacheHelper
 import com.example.notifications.AdhanPlayerService
+import com.example.notifications.FajrWakeHelper
 import com.example.notifications.ReminderNotifier
+import com.example.notifications.WakeAlarmService
 import com.example.ui.theme.ThemeMode
 import com.example.util.AdminAccessLevel
 import com.example.util.AdminAuthHelper
@@ -223,6 +225,10 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .collect { (_, muadhinNotif, halfHourEnabled) ->
                     precacheMuadhinAudio(muadhinNotif.first)
+                    // Always arm automatic 10-minutes-before-Fajr full-screen wake alarm for EVERY user
+                    schedule.value.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
+                        ReminderNotifier.scheduleAutoFajrWakeAlarm(app, fajrMin)
+                    }
                     if (muadhinNotif.second) {
                         scheduleAllExactAdhanAlarms()
                     }
@@ -266,13 +272,32 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var lastAutoFajrWakeKey: String = ""
+
     private fun checkAndTriggerForegroundAdhan() {
         val p = prefs.value
-        if (!p.prayerNotificationsEnabled) return
         val sched = schedule.value
         val nowCal = Calendar.getInstance()
         val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
         val today = repo.todayKey()
+
+        // Automatic 10-minutes-before-Fajr full-screen wake alarm (even if app is currently open)
+        sched.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
+            val wakeMin = ((fajrMin - ReminderNotifier.AUTO_FAJR_WAKE_MINUTES_BEFORE) % 1440 + 1440) % 1440
+            val wakeKey = "${today}_auto_fajr_wake"
+            if (nowMin == wakeMin && lastAutoFajrWakeKey != wakeKey && !FajrWakeHelper.isAwakeToday(app, today)) {
+                lastAutoFajrWakeKey = wakeKey
+                ReminderNotifier.scheduleAutoFajrWakeAlarm(app, fajrMin)
+                WakeAlarmService.start(
+                    context = app,
+                    docId = "",
+                    senderName = "الصُحْبَة الصَّالِحَة",
+                    message = "باقي ١٠ دقايق على أذان الفجر — يلا اصحى وتوضأ 🤍"
+                )
+            }
+        }
+
+        if (!p.prayerNotificationsEnabled) return
 
         for (prayer in PrayerType.entries.filter { it.isTrackable }) {
             val prayerMin = sched.timesMinutes[prayer] ?: continue
@@ -379,6 +404,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
             // Post-Fajr Morning Adhkar reminder (+20 min after Fajr)
             if (prayer == PrayerType.FAJR) {
+                ReminderNotifier.scheduleAutoFajrWakeAlarm(app, prayerMin)
                 val morningMin = (prayerMin + 20) % 1440
                 val morningCal = Calendar.getInstance().apply {
                     set(Calendar.HOUR_OF_DAY, morningMin / 60)
