@@ -140,6 +140,88 @@ class AudioHelper(private val context: Context) {
         startStreamAttempt(key, url, title, fallbackUrl, isFallback = false)
     }
 
+    fun playRawResource(key: String, @androidx.annotation.RawRes rawResId: Int, title: String) {
+        val current = _state.value
+        if (current.activeKey == key) {
+            when {
+                current.isPlaying -> { stop(); return }
+                current.isPaused -> { resume(); return }
+                current.isPreparing -> { stop(); return }
+            }
+        }
+        lastKey = key
+        lastUrl = null
+        lastTitle = title
+        lastFallbackUrl = null
+        stop()
+        _state.value = AudioPlaybackState(
+            isPlaying = false,
+            isPaused = false,
+            isPreparing = true,
+            activeKey = key,
+            title = title,
+            statusNote = "تشغيل فوري بدون إنترنت...",
+            isError = false
+        )
+        requestAudioFocus()
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                context.resources.openRawResourceFd(rawResId).use { afd ->
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+                setOnPreparedListener { player ->
+                    runCatching {
+                        player.start()
+                        _state.value = AudioPlaybackState(
+                            isPlaying = true,
+                            isPaused = false,
+                            isPreparing = false,
+                            activeKey = key,
+                            title = title,
+                            statusNote = "يتم التشغيل الآن بدون إنترنت ✓",
+                            positionMs = player.currentPosition,
+                            durationMs = player.duration.coerceAtLeast(0),
+                            isError = false
+                        )
+                        startProgressUpdates()
+                    }.onFailure {
+                        stop()
+                        _state.value = AudioPlaybackState(
+                            title = title,
+                            statusNote = "تعذر تشغيل الصوت المدمج",
+                            isError = true
+                        )
+                    }
+                }
+                setOnCompletionListener { stop() }
+                setOnErrorListener { _, _, _ ->
+                    stop()
+                    _state.value = AudioPlaybackState(
+                        title = title,
+                        statusNote = "تعذر تشغيل الصوت المدمج",
+                        isError = true
+                    )
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        }.onFailure {
+            abandonAudioFocus()
+            _state.value = AudioPlaybackState(
+                title = title,
+                statusNote = "تعذر فتح ملف الصوت المدمج",
+                isError = true
+            )
+        }
+    }
+
     fun retryLastStream() {
         val k = lastKey ?: return
         val u = lastUrl ?: return

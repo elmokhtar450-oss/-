@@ -57,14 +57,16 @@ class AdhanOverlayActivity : ComponentActivity() {
         }
     }
 
+    private val prayerLabelState = mutableStateOf("الصلاة")
+    private val prayerTimeTextState = mutableStateOf("")
+    private val muadhinNameState = mutableStateOf("أذان الحرم المكي")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configureLockScreenDisplay()
 
-        val prayerLabel = intent?.getStringExtra(EXTRA_PRAYER_LABEL) ?: "الصلاة"
-        val prayerTimeText = intent?.getStringExtra(EXTRA_PRAYER_TIME).orEmpty()
-        val muadhinName = intent?.getStringExtra(EXTRA_MUADHIN_NAME) ?: "أذان الحرم المكي"
+        updateFromIntent(intent)
 
         ContextCompat.registerReceiver(
             this,
@@ -75,6 +77,9 @@ class AdhanOverlayActivity : ComponentActivity() {
 
         setContent {
             SohbaTheme {
+                val prayerLabel by prayerLabelState
+                val prayerTimeText by prayerTimeTextState
+                val muadhinName by muadhinNameState
                 AdhanOverlayContent(
                     prayerLabel = prayerLabel,
                     prayerTimeText = prayerTimeText,
@@ -97,6 +102,18 @@ class AdhanOverlayActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        updateFromIntent(intent)
+    }
+
+    private fun updateFromIntent(intent: Intent?) {
+        prayerLabelState.value = intent?.getStringExtra(EXTRA_PRAYER_LABEL) ?: "الصلاة"
+        prayerTimeTextState.value = intent?.getStringExtra(EXTRA_PRAYER_TIME).orEmpty()
+        muadhinNameState.value = intent?.getStringExtra(EXTRA_MUADHIN_NAME) ?: "أذان الحرم المكي"
     }
 
     private fun configureLockScreenDisplay() {

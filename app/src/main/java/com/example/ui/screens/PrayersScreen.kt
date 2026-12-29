@@ -450,33 +450,27 @@ fun PrayersScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isAdhanCached) MosqueEmerald.copy(alpha = 0.12f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        color = MosqueEmerald.copy(alpha = 0.12f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Icon(
+                                Icons.Rounded.Verified,
+                                contentDescription = null,
+                                tint = MosqueEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = when {
-                                    isCachingAdhan -> "جارٍ حفظ صوت المؤذن على الجهاز..."
-                                    isAdhanCached -> "✓ صوت المؤذن محفوظ على الجهاز (تشغيل فوري بدون تأخير)"
-                                    else -> "الصوت غير محفوظ بعد — اضغط تحميل لضمان تشغيل فوري"
-                                },
+                                text = "✓ جميع أصوات المؤذنين الـ ٥ مدمجة بالجهاز (تشغيل فوري بدون إنترنت أو تعليق)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isAdhanCached) MosqueEmerald else MaterialTheme.colorScheme.onSecondaryContainer,
+                                color = MosqueEmerald,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (!isAdhanCached && !isCachingAdhan) {
-                                TextButton(
-                                    onClick = { vm.downloadSelectedMuadhinNow() },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("تحميل الآن") }
-                            } else if (isCachingAdhan) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            }
                         }
                     }
                     Row(
@@ -1022,22 +1016,34 @@ fun PrayersScreen(
             title = { Text("اختيار صوت المؤذن") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val audioState by vm.audioState.collectAsState()
                     SeedData.muadhins.forEach { m ->
                         val selected = m.id == prefs.selectedMuadhinId
+                        val isPlayingThis = audioState.activeKey == "adhan_${m.id}" && (audioState.isPlaying || audioState.isPreparing)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth().clickable { vm.setMuadhin(m.id) }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.setMuadhin(m.id) }
+                                .testTag("muadhin_option_${m.id}")
                         ) {
                             Row(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(m.nameAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(m.originAr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${m.originAr} • جاهز بدون إنترنت", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { vm.previewAdhan(m) }) {
-                                    Icon(Icons.Rounded.PlayCircle, contentDescription = "معاينة الأذان", tint = MaterialTheme.colorScheme.primary)
+                                IconButton(
+                                    onClick = { vm.previewAdhan(m) },
+                                    modifier = Modifier.testTag("muadhin_preview_${m.id}")
+                                ) {
+                                    Icon(
+                                        if (isPlayingThis) Icons.Rounded.StopCircle else Icons.Rounded.PlayCircle,
+                                        contentDescription = if (isPlayingThis) "إيقاف المعاينة" else "معاينة الأذان",
+                                        tint = if (isPlayingThis) MosqueEmerald else MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                         }

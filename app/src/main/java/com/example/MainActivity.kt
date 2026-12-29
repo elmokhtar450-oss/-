@@ -210,13 +210,14 @@ class MainActivity : ComponentActivity() {
                                 FajrWakeHelper.isFajrWakeWindowActive(schedule, nowMin)
                             }
 
-                            // Strictly isolate local cached account identity per Firebase UID
+                            // Strictly isolate local cached account identity & prayer logs per Firebase UID
+                            val syncedLocalUid by vm.syncedLocalUid.collectAsState()
                             LaunchedEffect(uid) {
-                                vm.clearLocalAccountIfDifferentUid(uid)
+                                vm.prepareLocalAccountForUid(uid, CloudRepository.getInstance(context))
                             }
-                            LaunchedEffect(uid, userProfile) {
+                            LaunchedEffect(uid, userProfile, syncedLocalUid) {
                                 val p = userProfile
-                                if (p != null && p.profileCompleted) {
+                                if (syncedLocalUid == uid && p != null && p.profileCompleted) {
                                     vm.syncCloudAccountProfile(uid, p)
                                 }
                             }
@@ -318,9 +319,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Sync today's prayer checkmarks live to worldwide Sohba directory (also re-runs at midnight)
-                            LaunchedEffect(todayPrayers, userProfile?.profileCompleted, todayDateKey) {
-                                if (userProfile?.profileCompleted == true) {
+                            // Sync today's prayer checkmarks live to worldwide Sohba directory (only AFTER local logs are isolated to this uid!)
+                            LaunchedEffect(todayPrayers, userProfile?.profileCompleted, todayDateKey, syncedLocalUid) {
+                                if (syncedLocalUid == uid && userProfile?.profileCompleted == true) {
                                     todayPrayers.forEach { log ->
                                         val prayed = log.statusKey == PrayerStatus.ON_TIME.key ||
                                             log.statusKey == PrayerStatus.IN_MOSQUE.key
@@ -451,6 +452,7 @@ class MainActivity : ComponentActivity() {
                                             onDismiss = { vm.dismissWelcome() }
                                         )
                                     } else if (
+                                        syncedLocalUid == uid &&
                                         notifGranted &&
                                         !prefs.showWelcomeAfterLogin &&
                                         subScreen == SubScreen.None &&

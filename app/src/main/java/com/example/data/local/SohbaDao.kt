@@ -19,6 +19,9 @@ interface SohbaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPrayerLog(log: PrayerLogEntity)
 
+    @Query("DELETE FROM prayer_logs")
+    suspend fun clearAllPrayerLogs()
+
     // Adhkar
     @Query("SELECT * FROM adhkar_items ORDER BY categoryKey, id")
     fun observeAllAdhkar(): Flow<List<AdhkarItemEntity>>

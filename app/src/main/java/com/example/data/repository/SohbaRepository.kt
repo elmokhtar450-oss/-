@@ -41,6 +41,23 @@ class SohbaRepository(
         if (delta != 0) prefs.addXp(delta)
     }
 
+    suspend fun clearAllPrayerLogs() {
+        dao.clearAllPrayerLogs()
+    }
+
+    suspend fun restoreTodayPrayedKeys(prayedKeys: List<String>) {
+        val today = todayKey()
+        prayedKeys.forEach { key ->
+            dao.upsertPrayerLog(
+                PrayerLogEntity(
+                    dateKey = today,
+                    prayerKey = key,
+                    statusKey = PrayerStatus.ON_TIME.key
+                )
+            )
+        }
+    }
+
     val allAdhkar: Flow<List<AdhkarItemEntity>> = dao.observeAllAdhkar()
     val tasbihFormulas: Flow<List<TasbihFormulaEntity>> = dao.observeTasbihFormulas()
     val memorizedVerses: Flow<List<MemorizedVerseEntity>> = dao.observeMemorizedVerses()

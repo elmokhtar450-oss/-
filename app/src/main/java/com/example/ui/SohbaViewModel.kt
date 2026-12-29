@@ -11,6 +11,7 @@ import com.example.SohbaApp
 import com.example.data.cloud.CloudConstants
 import com.example.data.local.*
 import com.example.data.model.*
+import com.example.notifications.AdhanAudioResolver
 import com.example.notifications.AdhanCacheHelper
 import com.example.notifications.AdhanPlayerService
 import com.example.notifications.ReminderNotifier
@@ -140,11 +141,14 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     private val _refreshTick = MutableStateFlow(0)
     val refreshTick: StateFlow<Int> = _refreshTick.asStateFlow()
 
-    private val _isAdhanCached = MutableStateFlow(false)
+    private val _isAdhanCached = MutableStateFlow(true)
     val isAdhanCached: StateFlow<Boolean> = _isAdhanCached.asStateFlow()
 
     private val _isCachingAdhan = MutableStateFlow(false)
     val isCachingAdhan: StateFlow<Boolean> = _isCachingAdhan.asStateFlow()
+
+    private val _syncedLocalUid = MutableStateFlow<String?>(null)
+    val syncedLocalUid: StateFlow<String?> = _syncedLocalUid.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -232,26 +236,12 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun precacheMuadhinAudio(muadhinId: String, notifyResult: Boolean = false) {
-        val muadhin = SeedData.muadhins.firstOrNull { it.id == muadhinId }
-            ?: SeedData.muadhins.first()
-        val fallback = if (muadhin.id == "makkah") {
-            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
-        } else {
-            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
-        }
-        _isAdhanCached.value = AdhanCacheHelper.hasValidCache(app, muadhin.id)
-        viewModelScope.launch {
-            _isCachingAdhan.value = true
-            val ok = AdhanCacheHelper.precache(app, muadhin.id, muadhin.sampleUrl, fallback)
-            _isCachingAdhan.value = false
-            _isAdhanCached.value = ok || AdhanCacheHelper.hasValidCache(app, muadhin.id)
-            if (notifyResult) {
-                _toastMessage.value = if (_isAdhanCached.value) {
-                    "✓ تم حفظ صوت ${muadhin.nameAr} على الجهاز للتشغيل الفوري بدون تأخير"
-                } else {
-                    "تعذر تحميل الصوت الآن — تأكد من الإنترنت وأعد المحاولة"
-                }
-            }
+        val muadhin = AdhanAudioResolver.muadhinFor(muadhinId)
+        AdhanAudioResolver.cleanupLegacyCache(app)
+        _isCachingAdhan.value = false
+        _isAdhanCached.value = true
+        if (notifyResult) {
+            _toastMessage.value = "✓ صوت ${muadhin.nameAr} مدمج وجاهز فوراً بدون إنترنت"
         }
     }
 
@@ -321,8 +311,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         val sched = schedule.value
         val next = sched.nextPrayer
         val nextMin = sched.timesMinutes[next] ?: 12 * 60
-        val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
-            ?: SeedData.muadhins.first()
+        val muadhin = AdhanAudioResolver.muadhinFor(p.selectedMuadhinId)
         val fallback = if (muadhin.id == "makkah") {
             "https://cdn.aladhan.com/audio/adhans/a2.mp3"
         } else {
@@ -339,11 +328,10 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun scheduleAllExactAdhanAlarms() {
+    fun scheduleAllExactAdhanAlarms(overrideMuadhinId: String? = null) {
         val p = prefs.value
         val sched = schedule.value
-        val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
-            ?: SeedData.muadhins.first()
+        val muadhin = AdhanAudioResolver.muadhinFor(overrideMuadhinId ?: p.selectedMuadhinId)
         val fallback = if (muadhin.id == "makkah") {
             "https://cdn.aladhan.com/audio/adhans/a2.mp3"
         } else {
@@ -540,11 +528,34 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun prepareLocalAccountForUid(
+        uid: String,
+        cloudRepo: com.example.data.cloud.CloudRepository
+    ) {
+        viewModelScope.launch {
+            if (prefs.value.activeUid != uid) {
+                _syncedLocalUid.value = null
+                repo.clearAllPrayerLogs()
+                repo.prefs.clearForNewAccount(uid)
+                val prayedToday = runCatching {
+                    cloudRepo.fetchTodayPrayedKeysForUser(uid, repo.todayKey())
+                }.getOrDefault(emptyList())
+                if (prayedToday.isNotEmpty()) {
+                    repo.restoreTodayPrayedKeys(prayedToday)
+                }
+            }
+            _syncedLocalUid.value = uid
+        }
+    }
+
     fun clearLocalAccountIfDifferentUid(uid: String) {
         viewModelScope.launch {
             if (prefs.value.activeUid != uid) {
+                _syncedLocalUid.value = null
+                repo.clearAllPrayerLogs()
                 repo.prefs.clearForNewAccount(uid)
             }
+            _syncedLocalUid.value = uid
         }
     }
 
@@ -557,6 +568,8 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         viewModelScope.launch {
+            _syncedLocalUid.value = null
+            repo.clearAllPrayerLogs()
             com.example.data.cloud.CloudAuthHelper.signOutCloud(app)
             repo.prefs.logout()
             _subScreen.value = SubScreen.None
@@ -807,12 +820,11 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewAdhan(muadhin: MuadhinInfo) {
-        val fallback = if (muadhin.id == "makkah") {
-            "https://cdn.aladhan.com/audio/adhans/a2.mp3"
-        } else {
-            "https://cdn.aladhan.com/audio/adhans/a1.mp3"
-        }
-        audio.playStream("adhan_${muadhin.id}", muadhin.sampleUrl, "أذان: ${muadhin.nameAr}", fallback)
+        audio.playRawResource(
+            key = "adhan_${muadhin.id}",
+            rawResId = AdhanAudioResolver.rawResFor(muadhin.id),
+            title = "أذان: ${muadhin.nameAr}"
+        )
     }
 
     fun toggleRecitation(reciter: ReciterInfo, surah: SurahMeta) {
@@ -1202,9 +1214,19 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     fun setCalculationMethod(key: String) = viewModelScope.launch { repo.prefs.setCalculationMethod(key) }
     fun setPreAdhanMinutes(min: Int) = viewModelScope.launch { repo.prefs.setPreAdhanMinutes(min) }
     fun setMuadhin(id: String) = viewModelScope.launch {
-        repo.prefs.setMuadhin(id)
-        precacheMuadhinAudio(id)
-        _toastMessage.value = "جاري تجهيز صوت المؤذن محلياً ليبدأ فوراً مع الأذان ✓"
+        val muadhin = AdhanAudioResolver.muadhinFor(id)
+        repo.prefs.setMuadhin(muadhin.id)
+        _isAdhanCached.value = true
+        _isCachingAdhan.value = false
+        scheduleAllExactAdhanAlarms(overrideMuadhinId = muadhin.id)
+        if (audio.state.value.activeKey?.startsWith("adhan_") == true) {
+            audio.playRawResource(
+                key = "adhan_${muadhin.id}",
+                rawResId = AdhanAudioResolver.rawResFor(muadhin.id),
+                title = "أذان: ${muadhin.nameAr}"
+            )
+        }
+        _toastMessage.value = "✓ تم اختيار ${muadhin.nameAr} — جاهز فوراً بدون إنترنت"
     }
     fun setFullAdhan(full: Boolean) = viewModelScope.launch { repo.prefs.setFullAdhan(full) }
     fun setNotificationPrefs(prayer: Boolean, adhkar: Boolean, fasting: Boolean) =

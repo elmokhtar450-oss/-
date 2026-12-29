@@ -1,0 +1,134 @@
+package com.example
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.PrayerLogEntity
+import com.example.data.local.SeedData
+import com.example.data.local.SohbaDatabase
+import com.example.data.local.UserPreferences
+import com.example.data.model.PrayerStatus
+import com.example.data.model.PrayerType
+import com.example.data.repository.SohbaRepository
+import com.example.notifications.AdhanAudioResolver
+import com.example.notifications.AdhanCacheHelper
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.security.MessageDigest
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class AdhanAndAccountIsolationTest {
+
+    private lateinit var context: Context
+    private lateinit var db: SohbaDatabase
+    private lateinit var repo: SohbaRepository
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, SohbaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repo = SohbaRepository(db.dao(), UserPreferences(context))
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `all five muadhins resolve to distinct readable bundled raw mp3 files`() {
+        val ids = SeedData.muadhins.map { it.id }
+        assertEquals(listOf("makkah", "madinah", "egypt", "alafasy", "aqsa"), ids)
+
+        val resolvedResIds = ids.map { AdhanAudioResolver.rawResFor(it) }
+        assertEquals(
+            "Every Muadhin must map to its own unique bundled raw resource",
+            ids.size,
+            resolvedResIds.toSet().size
+        )
+
+        val hashes = mutableSetOf<String>()
+        ids.forEach { id ->
+            assertTrue("Cache check must always be ready offline for $id", AdhanCacheHelper.hasValidCache(context, id))
+            val resId = AdhanAudioResolver.rawResFor(id)
+            val bytes = context.resources.openRawResource(resId).use { it.readBytes() }
+            assertTrue("Bundled MP3 for $id must be a full audio file (>500KB)", bytes.size > 500_000)
+
+            // Verify valid MP3/ID3 header (either "ID3" tag or MPEG sync word 0xFF 0xE*/0xF*)
+            val isId3 = bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()
+            val isMpegSync = (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xE0) == 0xE0
+            assertTrue("Bundled audio for $id must have valid MP3/ID3 header", isId3 || isMpegSync)
+
+            val sha256 = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            assertTrue("Bundled audio bytes for $id must be unique (no duplicate fallback!)", hashes.add(sha256))
+        }
+
+        // Switching Muadhin IDs must change resolved resource immediately
+        assertNotEquals(AdhanAudioResolver.rawResFor("makkah"), AdhanAudioResolver.rawResFor("madinah"))
+        assertNotEquals(AdhanAudioResolver.rawResFor("madinah"), AdhanAudioResolver.rawResFor("egypt"))
+        assertNotEquals(AdhanAudioResolver.rawResFor("egypt"), AdhanAudioResolver.rawResFor("alafasy"))
+        assertNotEquals(AdhanAudioResolver.rawResFor("alafasy"), AdhanAudioResolver.rawResFor("aqsa"))
+    }
+
+    @Test
+    fun `switching to second account clears prayer logs so missed prayers dialog appears`() = runTest {
+        val today = repo.todayKey()
+        val dao = db.dao()
+
+        // Account A logs Fajr & Dhuhr today
+        dao.upsertPrayerLog(PrayerLogEntity(today, PrayerType.FAJR.key, PrayerStatus.ON_TIME.key))
+        dao.upsertPrayerLog(PrayerLogEntity(today, PrayerType.DHUHR.key, PrayerStatus.IN_MOSQUE.key))
+        assertEquals(2, repo.observeTodayPrayers().first().size)
+
+        // Switching to Account B clears local prayer logs completely
+        repo.clearAllPrayerLogs()
+        val accountBLogs = repo.observeTodayPrayers().first()
+        assertTrue("Account B must start with zero inherited prayer logs", accountBLogs.isEmpty())
+
+        // Simulate 16:00 (Fajr 05:00, Dhuhr 12:00, Asr 15:15 arrived; Maghrib 17:30, Isha 19:00 not yet)
+        val times = mapOf(
+            PrayerType.FAJR to 5 * 60,
+            PrayerType.DHUHR to 12 * 60,
+            PrayerType.ASR to 15 * 60 + 15,
+            PrayerType.MAGHRIB to 17 * 60 + 30,
+            PrayerType.ISHA to 19 * 60
+        )
+        val nowMin = 16 * 60
+        val pastUnloggedForB = PrayerType.entries.filter { p ->
+            p.isTrackable &&
+                (times[p] ?: Int.MAX_VALUE) <= nowMin &&
+                accountBLogs.firstOrNull { it.prayerKey == p.key }?.let {
+                    PrayerStatus.fromKey(it.statusKey) == PrayerStatus.PENDING
+                } != false
+        }
+        assertEquals(
+            listOf(PrayerType.FAJR, PrayerType.DHUHR, PrayerType.ASR),
+            pastUnloggedForB
+        )
+
+        // Restoring Account A's cloud-logged prayers restores ONLY Fajr & Dhuhr
+        repo.restoreTodayPrayedKeys(listOf(PrayerType.FAJR.key, PrayerType.DHUHR.key))
+        val accountALogs = repo.observeTodayPrayers().first()
+        val pastUnloggedForA = PrayerType.entries.filter { p ->
+            p.isTrackable &&
+                (times[p] ?: Int.MAX_VALUE) <= nowMin &&
+                accountALogs.firstOrNull { it.prayerKey == p.key }?.let {
+                    PrayerStatus.fromKey(it.statusKey) == PrayerStatus.PENDING
+                } != false
+        }
+        assertEquals(listOf(PrayerType.ASR), pastUnloggedForA)
+    }
+}

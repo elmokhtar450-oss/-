@@ -235,6 +235,23 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }.getOrNull()
     }
 
+    suspend fun fetchTodayPrayedKeysForUser(uid: String, dateKey: String): List<String> {
+        return runCatching {
+            val snap = db.document("sohba_directory/$uid").get().await()
+            if (!snap.exists()) return@runCatching emptyList()
+            if (snap.getString("lastPrayerDate").orEmpty() != dateKey) {
+                return@runCatching emptyList()
+            }
+            buildList {
+                if (snap.getBoolean("prayedFajr") == true) add("fajr")
+                if (snap.getBoolean("prayedDhuhr") == true) add("dhuhr")
+                if (snap.getBoolean("prayedAsr") == true) add("asr")
+                if (snap.getBoolean("prayedMaghrib") == true) add("maghrib")
+                if (snap.getBoolean("prayedIsha") == true) add("isha")
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun adminSetAccountActive(targetUid: String, active: Boolean): Result<Unit> {
         return try {
             val batch = db.batch()
