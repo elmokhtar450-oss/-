@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -405,8 +406,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     var missedCheckReady by remember(uid, todayDateKey) { mutableStateOf(false) }
-                                    LaunchedEffect(uid, todayDateKey, todayPrayersLoaded, syncedLocalUid) {
-                                        if (todayPrayersLoaded && syncedLocalUid == uid) {
+                                    LaunchedEffect(uid, todayDateKey, todayPrayersLoaded, syncedLocalUid, prefs.showWelcomeAfterLogin) {
+                                        if (todayPrayersLoaded && syncedLocalUid == uid && !prefs.showWelcomeAfterLogin) {
                                             kotlinx.coroutines.delay(350L)
                                             missedCheckReady = true
                                         } else {
@@ -769,6 +770,7 @@ private fun SohbaRootApp(
     pendingWakeupPings: List<CloudWakeupPing>
 ) {
     val currentTab by vm.currentTab.collectAsState()
+    val canNavigateBackTab by vm.canNavigateBackTab.collectAsState()
     val subScreen by vm.subScreen.collectAsState()
     val prefs by vm.prefs.collectAsState()
     val toast by vm.toastMessage.collectAsState()
@@ -791,6 +793,7 @@ private fun SohbaRootApp(
 
     when (val sub = subScreen) {
         SubScreen.Qibla -> QiblaScreen(vm = vm, onBack = { vm.closeSubScreen() })
+        SubScreen.PrayerReminders -> PrayerRemindersScreen(vm = vm, onBack = { vm.closeSubScreen() })
         SubScreen.Admin -> AdminScreen(vm = vm, onBack = { vm.closeSubScreen() }, cloudVm = cloudVm)
         is SubScreen.QuizPlay -> QuizPlayScreen(
             vm = vm,
@@ -814,6 +817,9 @@ private fun SohbaRootApp(
             }
         )
         SubScreen.None -> {
+            BackHandler(enabled = canNavigateBackTab || currentTab != MainTab.PRAYERS) {
+                vm.navigateBack()
+            }
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useRail = maxWidth >= 700.dp
                 Scaffold(

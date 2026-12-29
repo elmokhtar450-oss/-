@@ -48,9 +48,15 @@ class AdhanAndAccountIsolationTest {
     }
 
     @Test
-    fun `all five muadhins resolve to distinct readable bundled raw mp3 files`() {
+    fun `all eleven muadhins resolve to distinct readable bundled raw mp3 files`() {
         val ids = SeedData.muadhins.map { it.id }
-        assertEquals(listOf("makkah", "madinah", "egypt", "alafasy", "aqsa"), ids)
+        assertEquals(
+            listOf(
+                "makkah", "madinah", "egypt", "alafasy", "aqsa",
+                "abdulbasit", "refaat", "minshawi", "naqshbandi", "dosari", "qatami"
+            ),
+            ids
+        )
 
         val resolvedResIds = ids.map { AdhanAudioResolver.rawResFor(it) }
         assertEquals(
@@ -179,4 +185,95 @@ class AdhanAndAccountIsolationTest {
         assertEquals(23, wrapCal.get(java.util.Calendar.HOUR_OF_DAY))
         assertEquals(55, wrapCal.get(java.util.Calendar.MINUTE))
     }
+
+    @Test
+    fun `weekly sunday and wednesday night fasting reminders schedule and roll over properly`() {
+        // Sunday 18:00 -> same Sunday at 20:30
+        val sunBefore = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 27, 18, 0, 0) // Dec 27, 2026 is Sunday
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val sunTriggerMs = com.example.notifications.ReminderNotifier.nextWeeklyTriggerMillis(
+            dayOfWeek = java.util.Calendar.SUNDAY,
+            hour = 20,
+            minute = 30,
+            nowCal = sunBefore
+        )
+        val sunTriggerCal = java.util.Calendar.getInstance().apply { timeInMillis = sunTriggerMs }
+        assertEquals(java.util.Calendar.SUNDAY, sunTriggerCal.get(java.util.Calendar.DAY_OF_WEEK))
+        assertEquals(27, sunTriggerCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(20, sunTriggerCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(30, sunTriggerCal.get(java.util.Calendar.MINUTE))
+
+        // Sunday 21:00 (already passed 20:30) -> next Sunday Jan 3, 2027 at 20:30
+        val sunAfter = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 27, 21, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nextSunMs = com.example.notifications.ReminderNotifier.nextWeeklyTriggerMillis(
+            dayOfWeek = java.util.Calendar.SUNDAY,
+            hour = 20,
+            minute = 30,
+            nowCal = sunAfter
+        )
+        val nextSunCal = java.util.Calendar.getInstance().apply { timeInMillis = nextSunMs }
+        assertEquals(java.util.Calendar.SUNDAY, nextSunCal.get(java.util.Calendar.DAY_OF_WEEK))
+        assertEquals(3, nextSunCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(20, nextSunCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(30, nextSunCal.get(java.util.Calendar.MINUTE))
+
+        // Sunday 18:00 -> upcoming Wednesday Dec 30, 2026 at 20:30
+        val wedTriggerMs = com.example.notifications.ReminderNotifier.nextWeeklyTriggerMillis(
+            dayOfWeek = java.util.Calendar.WEDNESDAY,
+            hour = 20,
+            minute = 30,
+            nowCal = sunBefore
+        )
+        val wedTriggerCal = java.util.Calendar.getInstance().apply { timeInMillis = wedTriggerMs }
+        assertEquals(java.util.Calendar.WEDNESDAY, wedTriggerCal.get(java.util.Calendar.DAY_OF_WEEK))
+        assertEquals(30, wedTriggerCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(20, wedTriggerCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(30, wedTriggerCal.get(java.util.Calendar.MINUTE))
+    }
+
+    @Test
+    fun `daily content bank rotates question, general info, salawat, dua, hadith, and allah name across days`() {
+        val day1 = com.example.data.local.DailyContentBank.todayBundle(dayOfYear = 10)
+        val day2 = com.example.data.local.DailyContentBank.todayBundle(dayOfYear = 11)
+        assertNotEquals(day1.religiousQuestion.questionAr, day2.religiousQuestion.questionAr)
+        assertNotEquals(day1.generalQuestion.questionAr, day2.generalQuestion.questionAr)
+        assertNotEquals(day1.salawatReminder.formulaAr, day2.salawatReminder.formulaAr)
+        assertNotEquals(day1.dua.textAr, day2.dua.textAr)
+        assertNotEquals(day1.hadith.textAr, day2.hadith.textAr)
+        assertNotEquals(day1.allahName.nameAr, day2.allahName.nameAr)
+    }
+
+    @Test
+    fun `wake alarm ring duration saves continuous and clamps values properly`() {
+        com.example.notifications.WakeAlarmService.saveDurationMinutes(context, 10)
+        assertEquals(10, com.example.notifications.WakeAlarmService.getDurationMinutes(context))
+
+        com.example.notifications.WakeAlarmService.saveDurationMinutes(context, 0)
+        assertEquals(0, com.example.notifications.WakeAlarmService.getDurationMinutes(context))
+
+        com.example.notifications.WakeAlarmService.saveDurationMinutes(context, 99)
+        assertEquals(30, com.example.notifications.WakeAlarmService.getDurationMinutes(context))
+    }
+
+    @Test
+    fun `per prayer reminder toggles work independently`() {
+        val state = com.example.data.local.UserPrefsState(
+            prayerReminderFajr = true,
+            prayerReminderDhuhr = false,
+            prayerReminderAsr = true,
+            prayerReminderMaghrib = false,
+            prayerReminderIsha = true
+        )
+        assertEquals(true, state.isPrayerReminderEnabled(PrayerType.FAJR.key))
+        assertEquals(false, state.isPrayerReminderEnabled(PrayerType.DHUHR.key))
+        assertEquals(true, state.isPrayerReminderEnabled(PrayerType.ASR.key))
+        assertEquals(false, state.isPrayerReminderEnabled(PrayerType.MAGHRIB.key))
+        assertEquals(true, state.isPrayerReminderEnabled(PrayerType.ISHA.key))
+    }
 }
+

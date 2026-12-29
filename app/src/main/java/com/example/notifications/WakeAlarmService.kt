@@ -40,6 +40,7 @@ class WakeAlarmService : Service() {
     private var vibrator: Vibrator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speakLoop: Runnable? = null
+    private var autoStopRunnable: Runnable? = null
     private var currentPhrase = "يلا اصحى"
     private var currentDocId = ""
     private var volumeDownDetector: VolumeDownDetector? = null
@@ -110,6 +111,19 @@ class WakeAlarmService : Service() {
         startContinuousVibration()
         startRepeatingArabicVoice()
 
+        // Enforce user-configured ring duration (0 = keep ringing until manually stopped)
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        val durationMin = getDurationMinutes(applicationContext)
+        if (durationMin > 0) {
+            autoStopRunnable = Runnable {
+                if (!isStopped) {
+                    isStopped = true
+                    sendBroadcast(Intent(WakePromptActivity.ACTION_CLOSE_OVERLAY).setPackage(packageName))
+                    stopAlarmAndSelf()
+                }
+            }.also { mainHandler.postDelayed(it, durationMin * 60_000L) }
+        }
+
         // Pop the full-screen WakePromptActivity immediately over TikTok / lockscreen
         runCatching { startActivity(overlayIntent) }
         return START_NOT_STICKY
@@ -119,12 +133,14 @@ class WakeAlarmService : Service() {
         runCatching {
             if (wakeLock?.isHeld == true) return
             val pm = getSystemService(PowerManager::class.java) ?: return
+            val durationMin = getDurationMinutes(applicationContext)
+            val capMs = if (durationMin > 0) (durationMin * 60_000L + 30_000L) else 30 * 60_000L
             @Suppress("DEPRECATION")
             wakeLock = pm.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "sohba:urgent_wake_wl"
             ).apply {
-                acquire(10 * 60_000L) // safety cap 10 min
+                acquire(capMs)
             }
         }
     }
@@ -218,6 +234,8 @@ class WakeAlarmService : Service() {
     private fun stopAlarmAndSelf() {
         volumeDownDetector?.unregister()
         volumeDownDetector = null
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStopRunnable = null
         speakLoop?.let { mainHandler.removeCallbacks(it) }
         speakLoop = null
         runCatching { ringtone?.stop() }
@@ -255,6 +273,23 @@ class WakeAlarmService : Service() {
         const val EXTRA_SENDER_NAME = "sender_name"
         const val EXTRA_MESSAGE = "message"
         const val NOTIFICATION_ID = 9301
+        private const val PREFS_NAME = "sohba_wake_prefs"
+        private const val KEY_DURATION_MINUTES = "auto_wake_duration_minutes"
+
+        fun saveDurationMinutes(context: Context, minutes: Int) {
+            val safe = if (minutes <= 0) 0 else minutes.coerceIn(1, 30)
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_DURATION_MINUTES, safe)
+                .apply()
+        }
+
+        fun getDurationMinutes(context: Context): Int =
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_DURATION_MINUTES, 5)
+                .let { if (it <= 0) 0 else it.coerceIn(1, 30) }
 
         fun start(
             context: Context,

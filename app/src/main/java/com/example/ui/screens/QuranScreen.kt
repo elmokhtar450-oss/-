@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,11 +66,16 @@ fun QuranScreen(
     val activeCustomWird by vm.activeCustomWirdMode.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
-    var filterTafsirOnly by remember { mutableStateOf(false) }
     var openedSurah by remember { mutableStateOf<SurahMeta?>(null) }
     var initialAyahNumber by remember { mutableIntStateOf(1) }
     var showReciterDialog by remember { mutableStateOf(false) }
     var showKhatmahDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = openedSurah != null) {
+        initialAyahNumber = 1
+        vm.clearActiveCustomWirdMode()
+        openedSurah = null
+    }
 
     LaunchedEffect(requestedTarget) {
         requestedTarget?.let { (surahNum, ayahNum) ->
@@ -88,13 +94,11 @@ fun QuranScreen(
     val memorizedSet = remember(memorized) {
         memorized.map { it.surahNumber to it.ayahNumber }.toSet()
     }
-    val filteredSurahs = remember(searchQuery, filterTafsirOnly) {
+    val filteredSurahs = remember(searchQuery) {
         QuranCatalog.allSurahs.filter { s ->
-            val matchQuery = searchQuery.isBlank() ||
+            searchQuery.isBlank() ||
                 s.nameAr.contains(searchQuery.trim()) ||
                 s.number.toString() == searchQuery.trim()
-            val matchTafsir = !filterTafsirOnly || QuranCatalog.surahTexts.containsKey(s.number)
-            matchQuery && matchTafsir
         }
     }
 
@@ -238,30 +242,64 @@ fun QuranScreen(
             }
         }
 
-        // Featured Short & Famous Surahs Quick Chips
-        item {
-            SectionHeader(title = "سور مختارة (قراءة فورية + تفسير)")
-            Spacer(Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val quickNumbers = listOf(1, 18, 36, 55, 56, 67, 94, 97, 103, 108, 110, 112, 113, 114)
-                items(quickNumbers.mapNotNull { n -> QuranCatalog.allSurahs.firstOrNull { it.number == n } }) { surah ->
-                    ElevatedFilterChip(
-                        selected = openedSurah?.number == surah.number,
-                        onClick = { openedSurah = surah },
-                        label = { Text("سورة ${surah.nameAr}") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+        // Illustrated Surahs Index Banner
+        item(key = "quran_index_banner") {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().height(90.dp)) {
+                    SohbaDrawableImage(
+                        resId = R.drawable.img_prayer_times_card,
+                        contentDescription = "فهرس سور القرآن الكريم",
+                        modifier = Modifier.fillMaxSize()
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xDC052E24), Color(0x9E0B4B3B))
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "فهرس السور الكامل",
+                                fontFamily = ArefRuqaaFontFamily,
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFCE6B5)
+                            )
+                            Text(
+                                "١١٤ سورة • قراءة بدون إنترنت واستماع وتفسير",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                        PillTag(
+                            text = "${filteredSurahs.size} سورة",
+                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            containerColor = Color(0xFFE7BE6A),
+                            contentColor = Color(0xFF2B1C00)
+                        )
+                    }
                 }
             }
         }
 
         // Search & Filter
-        item {
+        item(key = "quran_search_header") {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("ابحث باسم السورة أو رقمها (مثال: الكهف أو 18)") },
+                placeholder = { Text("ابحث بالاسم أو الرقم") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -274,21 +312,6 @@ fun QuranScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().testTag("quran_search_input")
             )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !filterTafsirOnly,
-                    onClick = { filterTafsirOnly = false },
-                    label = { Text("المصحف الكامل (١١٤)") },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-                FilterChip(
-                    selected = filterTafsirOnly,
-                    onClick = { filterTafsirOnly = true },
-                    label = { Text("مع تفسير وتأمل") },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-            }
         }
 
         // Surahs List — ALL 114 Surahs readable offline & streamable!

@@ -442,7 +442,7 @@ object ReminderNotifier {
             docId = "",
             senderName = "الصُحْبَة الصَّالِحَة",
             prayerLabel = "الفجر",
-            message = "باقي ١٠ دقايق على أذان الفجر — يلا اصحى وتوضأ 🤍"
+            message = "باقي $minutesBefore دقايق على أذان الفجر — يلا اصحى وتوضأ 🤍"
         )
         val showPending = PendingIntent.getActivity(
             context,
@@ -464,16 +464,119 @@ object ReminderNotifier {
         }
     }
 
-    fun cancelHalfHourDhikr(context: Context) {
+    fun cancelAutoFajrWakeAlarm(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, PrayerReminderReceiver::class.java)
         val pending = PendingIntent.getBroadcast(
             context,
-            REQ_HALF_HOUR_DHIKR,
+            REQ_AUTO_FAJR_WAKE,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         runCatching { alarmManager.cancel(pending) }
+    }
+
+    fun cancelAlarm(context: Context, requestCode: Int) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, PrayerReminderReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching { alarmManager.cancel(pending) }
+    }
+
+    const val REQ_FASTING_SUN_NIGHT = 6501
+    const val REQ_FASTING_WED_NIGHT = 6502
+    const val FASTING_REMINDER_HOUR = 20
+    const val FASTING_REMINDER_MINUTE = 30
+
+    /**
+     * Computes the exact next epoch millis for a weekly day/hour/minute.
+     * Example: Sunday 20:30 reminds everyone that tomorrow (Monday) is a Sunnah fasting day.
+     */
+    fun nextWeeklyTriggerMillis(
+        dayOfWeek: Int,
+        hour: Int = FASTING_REMINDER_HOUR,
+        minute: Int = FASTING_REMINDER_MINUTE,
+        nowCal: Calendar = Calendar.getInstance()
+    ): Long {
+        val targetCal = (nowCal.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            val currentDow = get(Calendar.DAY_OF_WEEK)
+            var daysAhead = (dayOfWeek - currentDow + 7) % 7
+            if (daysAhead == 0 && timeInMillis <= nowCal.timeInMillis) {
+                daysAhead = 7
+            }
+            add(Calendar.DAY_OF_YEAR, daysAhead)
+        }
+        return targetCal.timeInMillis
+    }
+
+    fun scheduleSingleFastingNightAlarm(
+        context: Context,
+        requestCode: Int,
+        dayOfWeek: Int,
+        title: String,
+        body: String
+    ) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val triggerAtMillis = nextWeeklyTriggerMillis(dayOfWeek)
+        val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
+            putExtra("isFastingSunWed", true)
+            putExtra("fastingDayOfWeek", dayOfWeek)
+            putExtra("title", title)
+            putExtra("body", body)
+            putExtra("id", requestCode)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }
+        }.onFailure {
+            runCatching {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }
+        }
+    }
+
+    fun scheduleBothFastingReminders(context: Context) {
+        scheduleSingleFastingNightAlarm(
+            context = context,
+            requestCode = REQ_FASTING_SUN_NIGHT,
+            dayOfWeek = Calendar.SUNDAY,
+            title = "بكرة الإثنين صيام سنة 🌙",
+            body = "لا تنسَ نية الصيام ووجبة السحور — «تُعرض الأعمال يوم الإثنين والخميس فأحب أن يُعرض عملي وأنا صائم» 🤍"
+        )
+        scheduleSingleFastingNightAlarm(
+            context = context,
+            requestCode = REQ_FASTING_WED_NIGHT,
+            dayOfWeek = Calendar.WEDNESDAY,
+            title = "بكرة الخميس صيام سنة 🌙",
+            body = "لا تنسَ نية الصيام ووجبة السحور — «تُعرض الأعمال يوم الإثنين والخميس فأحب أن يُعرض عملي وأنا صائم» 🤍"
+        )
+    }
+
+    fun cancelBothFastingReminders(context: Context) {
+        cancelAlarm(context, REQ_FASTING_SUN_NIGHT)
+        cancelAlarm(context, REQ_FASTING_WED_NIGHT)
+    }
+
+    fun cancelHalfHourDhikr(context: Context) {
+        cancelAlarm(context, REQ_HALF_HOUR_DHIKR)
     }
 }
 
@@ -482,6 +585,20 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         val isAutoFajrWake = intent.getBooleanExtra("isAutoFajrWake", false)
         val isAdhanTime = intent.getBooleanExtra("isAdhanTime", false)
         val isHalfHourDhikr = intent.getBooleanExtra("isHalfHourDhikr", false)
+        val isFastingSunWed = intent.getBooleanExtra("isFastingSunWed", false)
+
+        if (isFastingSunWed) {
+            val dow = intent.getIntExtra("fastingDayOfWeek", Calendar.SUNDAY)
+            val id = intent.getIntExtra("id", ReminderNotifier.REQ_FASTING_SUN_NIGHT)
+            val title = intent.getStringExtra("title")
+                ?: if (dow == Calendar.WEDNESDAY) "بكرة الخميس صيام سنة 🌙" else "بكرة الإثنين صيام سنة 🌙"
+            val body = intent.getStringExtra("body")
+                ?: "لا تنسَ نية الصيام ووجبة السحور — «تُعرض الأعمال يوم الإثنين والخميس فأحب أن يُعرض عملي وأنا صائم» 🤍"
+            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER, id, title, body)
+            // Re-arm immediately for next week so every Sunday & Wednesday night fires automatically
+            ReminderNotifier.scheduleSingleFastingNightAlarm(context, id, dow, title, body)
+            return
+        }
 
         if (isAutoFajrWake) {
             val fajrMin = intent.getIntExtra("fajrMinutes", 4 * 60 + 45)

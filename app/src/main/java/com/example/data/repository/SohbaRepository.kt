@@ -26,6 +26,9 @@ class SohbaRepository(
     fun observeTodayPrayers(): Flow<List<PrayerLogEntity>> =
         dao.observePrayerLogsForDate(todayKey())
 
+    fun observePrayersForDate(dateKey: String): Flow<List<PrayerLogEntity>> =
+        dao.observePrayerLogsForDate(dateKey)
+
     fun observePrayerHistory(days: Int = 30): Flow<List<PrayerLogEntity>> =
         dao.observePrayerLogsSince(dateKeyDaysAgo(days))
 

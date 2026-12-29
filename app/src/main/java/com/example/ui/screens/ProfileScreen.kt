@@ -42,6 +42,8 @@ fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val prefs by vm.prefs.collectAsState()
+    val history by vm.prayerHistory.collectAsState()
+    val todayLogs by vm.todayPrayers.collectAsState()
     val level = computeLevel(prefs.totalXp)
     val levelProgress = ((prefs.totalXp - level.minXp).toFloat() / (level.nextXp - level.minXp).coerceAtLeast(1)).coerceIn(0f, 1f)
 
@@ -201,6 +203,54 @@ fun ProfileScreen(
             }
         }
 
+        // Stats & Weekly Prayer Adherence (moved from PrayersScreen)
+        item(key = "profile_stats_section") {
+            val completedToday = remember(todayLogs) {
+                todayLogs.count {
+                    val s = PrayerStatus.fromKey(it.statusKey)
+                    s == PrayerStatus.ON_TIME || s == PrayerStatus.IN_MOSQUE
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(
+                    title = "الإحصائيات والالتزام",
+                    subtitle = "ملخص صلواتك اليوم والأسبوع الماضي"
+                )
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                "إنجاز اليوم",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                "سلسلة الالتزام: ${prefs.streakDays} يوم",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        PillTag(
+                            text = "$completedToday من ٥ صلوات",
+                            icon = Icons.Rounded.TaskAlt,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+                WeeklyPrayerChartCard(history = history)
+            }
+        }
+
         // Badges Grid
         item {
             SectionHeader(title = "الأوسمة والإنجازات")
@@ -245,26 +295,6 @@ fun ProfileScreen(
                     SettingRow("المدينة / الموقع", vm.currentLocationLabel(), Icons.Rounded.LocationCity) { showCityDialog = true }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingRow("طريقة حساب المواقيت", currentMethod.labelAr, Icons.Rounded.Calculate) { showMethodDialog = true }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text("التذكير قبل الأذان: ${prefs.preAdhanMinutes} دقيقة", style = MaterialTheme.typography.titleSmall)
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(5, 10, 15, 30).forEach { m ->
-                                FilterChip(selected = prefs.preAdhanMinutes == m, onClick = { vm.setPreAdhanMinutes(m) }, label = { Text("$m د") }, modifier = Modifier.heightIn(min = 48.dp))
-                            }
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SwitchRow("تذكير بالصلاة على النبي وذكر كل ٣٠ دقيقة", prefs.halfHourDhikrEnabled) {
-                        vm.setHalfHourDhikrEnabled(it)
-                    }
-                    SwitchRow("تذكير بأذكار الصباح والمساء", prefs.adhkarRemindersEnabled) {
-                        vm.setNotificationPrefs(prefs.prayerNotificationsEnabled, it, prefs.fastingRemindersEnabled)
-                    }
-                    SwitchRow("تذكير بصيام الإثنين والخميس والأيام البيض", prefs.fastingRemindersEnabled) {
-                        vm.setNotificationPrefs(prefs.prayerNotificationsEnabled, prefs.adhkarRemindersEnabled, it)
-                    }
                 }
             }
         }

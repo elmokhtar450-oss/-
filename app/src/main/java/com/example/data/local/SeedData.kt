@@ -36,6 +36,42 @@ object SeedData {
             nameAr = "أذان خاشع (مقام حجاز)",
             originAr = "تسجيل نقي عالي الجودة",
             sampleUrl = "https://cdn.aladhan.com/audio/adhans/a9.mp3"
+        ),
+        MuadhinInfo(
+            id = "abdulbasit",
+            nameAr = "أذان عبد الباسط عبد الصمد",
+            originAr = "مصر • صوت خاشع مميز",
+            sampleUrl = ""
+        ),
+        MuadhinInfo(
+            id = "refaat",
+            nameAr = "أذان محمد رفعت",
+            originAr = "القاهرة • تراث إذاعي أصيل",
+            sampleUrl = ""
+        ),
+        MuadhinInfo(
+            id = "minshawi",
+            nameAr = "أذان محمد صديق المنشاوي",
+            originAr = "مصر • نبرة روحانية",
+            sampleUrl = ""
+        ),
+        MuadhinInfo(
+            id = "naqshbandi",
+            nameAr = "أذان سيد النقشبندي",
+            originAr = "مصر • أداء عذب ومؤثر",
+            sampleUrl = ""
+        ),
+        MuadhinInfo(
+            id = "dosari",
+            nameAr = "أذان ياسر الدوسري",
+            originAr = "السعودية • الحرم المكي",
+            sampleUrl = ""
+        ),
+        MuadhinInfo(
+            id = "qatami",
+            nameAr = "أذان ناصر القطامي",
+            originAr = "السعودية • صوت ندي",
+            sampleUrl = ""
         )
     )
 

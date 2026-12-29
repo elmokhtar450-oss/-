@@ -168,7 +168,7 @@ fun DailyHeroHeader(item: DailyProgramTabItem, badgeText: String? = null) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PillTag(
-                        text = "البند ${item.numberAr} من ١٥",
+                        text = "البند ${item.numberAr} من ٤",
                         icon = item.icon,
                         containerColor = Color(0xFFE7BE6A),
                         contentColor = Color(0xFF2B1C00)

@@ -275,18 +275,11 @@ abstract class SohbaDatabase : RoomDatabase() {
                 dao.insertQuestions(questions.map { it.copy(quizId = quizId) })
             }
 
-            dao.insertAnnouncement(
-                AnnouncementEntity(
-                    title = "انطلاق تحدي صلاة الفجر (٧ أيام)",
-                    body = "شارك رفقتك في المواظبة على الفجر جماعة لمدة ٧ أيام متتالية لتحصل على شهادة الإنجاز ووسام الثبات.",
-                    audience = "الجميع"
-                )
-            )
             dao.insertAuditLog(
                 AuditLogEntity(
                     roleLabel = "المشرف العام",
                     action = "تهيئة المحتوى الأولي",
-                    details = "إضافة الأذكار، البرنامج اليومي (١٥ بند)، المهام اليومية، المسابقات، وإعدادات النصوص"
+                    details = "إضافة الأذكار، البرنامج اليومي، المهام اليومية، المسابقات، وإعدادات النصوص"
                 )
             )
             dao.insertChallengeDays(

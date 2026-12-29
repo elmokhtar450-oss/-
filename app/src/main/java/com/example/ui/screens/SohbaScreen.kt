@@ -49,8 +49,6 @@ fun SohbaScreen(
     modifier: Modifier = Modifier
 ) {
     val prefs by vm.prefs.collectAsState()
-    val quizzes by vm.quizzes.collectAsState()
-    val attempts by vm.quizAttempts.collectAsState()
     val requestedSection by vm.requestedSohbaSection.collectAsState()
 
     val cloudMembers by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
@@ -76,12 +74,12 @@ fun SohbaScreen(
 
     LaunchedEffect(requestedSection) {
         requestedSection?.let {
-            section = it
+            section = it.coerceIn(0, 2)
             vm.consumeRequestedSohbaSection()
         }
     }
 
-    val sectionLabels = listOf("الصحبة العالمية", "الختمة الجماعية", "الترتيب", "المسابقات")
+    val sectionLabels = listOf("الصحبة العالمية", "الختمة الجماعية", "الترتيب")
 
     Column(
         modifier = modifier
@@ -193,11 +191,6 @@ fun SohbaScreen(
                 members = cloudMembers,
                 myUid = myUid,
                 hideSelf = prefs.hideFromLeaderboard
-            )
-            3 -> CompetitionsTabContent(
-                quizzes = quizzes,
-                attempts = attempts,
-                onStartQuiz = { vm.startQuiz(it) }
             )
         }
     }
@@ -980,7 +973,7 @@ private fun GlobalLeaderboardTabContent(
 }
 
 @Composable
-private fun CompetitionsTabContent(
+fun CompetitionsTabContent(
     quizzes: List<QuizEntity>,
     attempts: List<QuizAttemptEntity>,
     onStartQuiz: (QuizEntity) -> Unit

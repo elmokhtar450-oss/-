@@ -21,6 +21,12 @@ object AdhanAudioResolver {
         "egypt" -> R.raw.adhan_egypt
         "alafasy" -> R.raw.adhan_alafasy
         "aqsa" -> R.raw.adhan_aqsa
+        "abdulbasit" -> R.raw.adhan_abdulbasit
+        "refaat" -> R.raw.adhan_refaat
+        "minshawi" -> R.raw.adhan_minshawi
+        "naqshbandi" -> R.raw.adhan_naqshbandi
+        "dosari" -> R.raw.adhan_dosari
+        "qatami" -> R.raw.adhan_qatami
         else -> R.raw.adhan_makkah
     }
 

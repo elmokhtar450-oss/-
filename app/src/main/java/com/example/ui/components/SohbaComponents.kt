@@ -103,6 +103,87 @@ fun SectionHeader(
 }
 
 @Composable
+fun WeeklyPrayerChartCard(
+    history: List<com.example.data.local.PrayerLogEntity>,
+    modifier: Modifier = Modifier
+) {
+    val fmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US) }
+    val dayNames = listOf("ح", "ن", "ث", "ر", "خ", "ج", "س")
+    val stats = remember(history) {
+        val grouped = history.groupBy { it.dateKey }
+        (6 downTo 0).map { ago ->
+            val cal = java.util.Calendar.getInstance()
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -ago)
+            val key = fmt.format(cal.time)
+            val count = grouped[key].orEmpty().count {
+                it.statusKey == com.example.data.model.PrayerStatus.ON_TIME.key ||
+                    it.statusKey == com.example.data.model.PrayerStatus.IN_MOSQUE.key
+            }
+            val label = dayNames[(cal.get(java.util.Calendar.DAY_OF_WEEK) - 1).coerceIn(0, 6)]
+            label to count
+        }
+    }
+    val totalLogged = stats.sumOf { it.second }
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val gold = MaterialTheme.colorScheme.secondary
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("إحصائيات الأسبوع", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("$totalLogged من ٣٥ صلاة مسجّلة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val pct = ((totalLogged / 35f) * 100).toInt()
+                PillTag(text = "$pct% التزام", containerColor = MaterialTheme.colorScheme.primaryContainer)
+            }
+            Spacer(Modifier.height(14.dp))
+            Canvas(modifier = Modifier.fillMaxWidth().height(92.dp)) {
+                val barCount = stats.size
+                val slotWidth = size.width / barCount
+                val barWidth = (slotWidth * 0.42f).coerceAtMost(28.dp.toPx())
+                stats.forEachIndexed { idx, (_, count) ->
+                    val x = slotWidth * idx + (slotWidth - barWidth) / 2f
+                    drawRoundRect(
+                        color = track,
+                        topLeft = Offset(x, 0f),
+                        size = Size(barWidth, size.height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
+                    )
+                    val ratio = (count / 5f).coerceIn(0f, 1f)
+                    if (ratio > 0f) {
+                        val h = size.height * ratio
+                        drawRoundRect(
+                            color = if (count == 5) gold else primary,
+                            topLeft = Offset(x, size.height - h),
+                            size = Size(barWidth, h),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f, barWidth / 2f)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                stats.forEach { (label, _) ->
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ProgressRing(
     progress: Float,
     size: Dp = 84.dp,

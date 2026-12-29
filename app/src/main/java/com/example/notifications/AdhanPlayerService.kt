@@ -23,7 +23,7 @@ import java.util.Locale
 
 /**
  * Keeps compatibility with callers checking whether the selected Muadhin audio
- * is ready offline. All 5 Muadhin voices are bundled directly in res/raw/.
+ * is ready offline. All 11 Muadhin voices are bundled directly in res/raw/.
  */
 object AdhanCacheHelper {
     @Suppress("UNUSED_PARAMETER")

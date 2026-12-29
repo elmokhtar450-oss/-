@@ -37,7 +37,6 @@ data class UserPrefsState(
     val calculationMethod: String = "egypt",
     val preAdhanMinutes: Int = 10,
     val selectedMuadhinId: String = "makkah",
-    val fullAdhan: Boolean = true,
     val prayerNotificationsEnabled: Boolean = true,
     val adhkarRemindersEnabled: Boolean = true,
     val fastingRemindersEnabled: Boolean = true,
@@ -58,8 +57,25 @@ data class UserPrefsState(
     val wirdCompletedDate: String = "",
     val gender: String = "", // "male" or "female"
     val halfHourDhikrEnabled: Boolean = true,
-    val activeUid: String = ""
-)
+    val activeUid: String = "",
+    val prayerReminderFajr: Boolean = true,
+    val prayerReminderDhuhr: Boolean = true,
+    val prayerReminderAsr: Boolean = true,
+    val prayerReminderMaghrib: Boolean = true,
+    val prayerReminderIsha: Boolean = true,
+    val autoFajrWakeEnabled: Boolean = true,
+    val autoFajrWakeMinutesBefore: Int = 10,
+    val autoFajrWakeDurationMinutes: Int = 5 // 0 = continuous until stopped manually
+) {
+    fun isPrayerReminderEnabled(prayerKey: String): Boolean = when (prayerKey) {
+        "fajr" -> prayerReminderFajr
+        "dhuhr" -> prayerReminderDhuhr
+        "asr" -> prayerReminderAsr
+        "maghrib" -> prayerReminderMaghrib
+        "isha" -> prayerReminderIsha
+        else -> true
+    }
+}
 
 class UserPreferences(private val context: Context) {
     private object Keys {
@@ -85,7 +101,6 @@ class UserPreferences(private val context: Context) {
         val CALC_METHOD = stringPreferencesKey("calc_method")
         val PRE_ADHAN_MIN = intPreferencesKey("pre_adhan_min")
         val MUADHIN_ID = stringPreferencesKey("muadhin_id")
-        val FULL_ADHAN = booleanPreferencesKey("full_adhan")
         val PRAYER_NOTIF = booleanPreferencesKey("prayer_notif")
         val ADHKAR_REM = booleanPreferencesKey("adhkar_rem")
         val FASTING_REM = booleanPreferencesKey("fasting_rem")
@@ -107,6 +122,14 @@ class UserPreferences(private val context: Context) {
         val GENDER = stringPreferencesKey("user_gender")
         val HALF_HOUR_DHIKR = booleanPreferencesKey("half_hour_dhikr_enabled")
         val ACTIVE_UID = stringPreferencesKey("active_uid")
+        val REM_FAJR = booleanPreferencesKey("prayer_rem_fajr")
+        val REM_DHUHR = booleanPreferencesKey("prayer_rem_dhuhr")
+        val REM_ASR = booleanPreferencesKey("prayer_rem_asr")
+        val REM_MAGHRIB = booleanPreferencesKey("prayer_rem_maghrib")
+        val REM_ISHA = booleanPreferencesKey("prayer_rem_isha")
+        val AUTO_FAJR_WAKE_ENABLED = booleanPreferencesKey("auto_fajr_wake_enabled")
+        val AUTO_FAJR_WAKE_MINUTES = intPreferencesKey("auto_fajr_wake_minutes")
+        val AUTO_FAJR_WAKE_DURATION = intPreferencesKey("auto_fajr_wake_duration")
     }
 
     val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
@@ -134,7 +157,6 @@ class UserPreferences(private val context: Context) {
             calculationMethod = p[Keys.CALC_METHOD] ?: "egypt",
             preAdhanMinutes = p[Keys.PRE_ADHAN_MIN] ?: 10,
             selectedMuadhinId = p[Keys.MUADHIN_ID] ?: "makkah",
-            fullAdhan = p[Keys.FULL_ADHAN] ?: true,
             prayerNotificationsEnabled = p[Keys.PRAYER_NOTIF] ?: true,
             adhkarRemindersEnabled = p[Keys.ADHKAR_REM] ?: true,
             fastingRemindersEnabled = p[Keys.FASTING_REM] ?: true,
@@ -155,7 +177,15 @@ class UserPreferences(private val context: Context) {
             wirdCompletedDate = p[Keys.WIRD_COMPLETED_DATE] ?: "",
             gender = p[Keys.GENDER] ?: "",
             halfHourDhikrEnabled = p[Keys.HALF_HOUR_DHIKR] ?: true,
-            activeUid = p[Keys.ACTIVE_UID] ?: ""
+            activeUid = p[Keys.ACTIVE_UID] ?: "",
+            prayerReminderFajr = p[Keys.REM_FAJR] ?: true,
+            prayerReminderDhuhr = p[Keys.REM_DHUHR] ?: true,
+            prayerReminderAsr = p[Keys.REM_ASR] ?: true,
+            prayerReminderMaghrib = p[Keys.REM_MAGHRIB] ?: true,
+            prayerReminderIsha = p[Keys.REM_ISHA] ?: true,
+            autoFajrWakeEnabled = p[Keys.AUTO_FAJR_WAKE_ENABLED] ?: true,
+            autoFajrWakeMinutesBefore = (p[Keys.AUTO_FAJR_WAKE_MINUTES] ?: 10).coerceIn(5, 60),
+            autoFajrWakeDurationMinutes = (p[Keys.AUTO_FAJR_WAKE_DURATION] ?: 5).let { if (it <= 0) 0 else it.coerceIn(1, 30) }
         )
     }
 
@@ -334,10 +364,6 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.MUADHIN_ID] = muadhinId }
     }
 
-    suspend fun setFullAdhan(full: Boolean) {
-        context.dataStore.edit { it[Keys.FULL_ADHAN] = full }
-    }
-
     suspend fun setNotificationPrefs(prayer: Boolean, adhkar: Boolean, fasting: Boolean) {
         context.dataStore.edit {
             it[Keys.PRAYER_NOTIF] = prayer
@@ -392,6 +418,45 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit {
             it[Keys.FAJR_CHECKIN_DATE] = dateKey
             it[Keys.FAJR_CHECKIN_STATUS] = status
+        }
+    }
+
+    suspend fun setPrayerReminderEnabled(prayerKey: String, enabled: Boolean) {
+        val key = when (prayerKey) {
+            "fajr" -> Keys.REM_FAJR
+            "dhuhr" -> Keys.REM_DHUHR
+            "asr" -> Keys.REM_ASR
+            "maghrib" -> Keys.REM_MAGHRIB
+            "isha" -> Keys.REM_ISHA
+            else -> return
+        }
+        context.dataStore.edit { p ->
+            p[key] = enabled
+        }
+    }
+
+    suspend fun setAllPrayerRemindersEnabled(enabled: Boolean) {
+        context.dataStore.edit { p ->
+            p[Keys.PRAYER_NOTIF] = enabled
+            p[Keys.REM_FAJR] = enabled
+            p[Keys.REM_DHUHR] = enabled
+            p[Keys.REM_ASR] = enabled
+            p[Keys.REM_MAGHRIB] = enabled
+            p[Keys.REM_ISHA] = enabled
+        }
+    }
+
+    suspend fun setAutoFajrWakeSettings(enabled: Boolean, minutesBefore: Int) {
+        context.dataStore.edit { p ->
+            p[Keys.AUTO_FAJR_WAKE_ENABLED] = enabled
+            p[Keys.AUTO_FAJR_WAKE_MINUTES] = minutesBefore.coerceIn(5, 60)
+        }
+    }
+
+    suspend fun setAutoFajrWakeDuration(durationMinutes: Int) {
+        val safe = if (durationMinutes <= 0) 0 else durationMinutes.coerceIn(1, 30)
+        context.dataStore.edit { p ->
+            p[Keys.AUTO_FAJR_WAKE_DURATION] = safe
         }
     }
 }

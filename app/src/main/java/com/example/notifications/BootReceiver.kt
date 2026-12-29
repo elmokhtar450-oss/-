@@ -52,9 +52,13 @@ class BootReceiver : BroadcastReceiver() {
                     method = CalculationMethod.fromKey(p.calculationMethod),
                     calendar = nowCal
                 )
-                // Always arm automatic 10-minutes-before-Fajr full-screen wake alarm for EVERY user
-                sched.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
-                    ReminderNotifier.scheduleAutoFajrWakeAlarm(context, fajrMin)
+                // Arm automatic full-screen wake alarm before Fajr based on user setting (default ON, 10 min)
+                if (p.autoFajrWakeEnabled) {
+                    sched.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
+                        ReminderNotifier.scheduleAutoFajrWakeAlarm(context, fajrMin, p.autoFajrWakeMinutesBefore)
+                    }
+                } else {
+                    ReminderNotifier.cancelAutoFajrWakeAlarm(context)
                 }
                 if (p.prayerNotificationsEnabled) {
                     val muadhin = SeedData.muadhins.firstOrNull { it.id == p.selectedMuadhinId }
@@ -67,6 +71,11 @@ class BootReceiver : BroadcastReceiver() {
                     val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
                     PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, prayer ->
                         val prayerMin = sched.timesMinutes[prayer] ?: return@forEachIndexed
+                        if (!p.isPrayerReminderEnabled(prayer.key)) {
+                            ReminderNotifier.cancelAlarm(context, 6000 + idx)
+                            ReminderNotifier.cancelAlarm(context, 6200 + idx)
+                            return@forEachIndexed
+                        }
                         val targetCal = Calendar.getInstance().apply {
                             set(Calendar.HOUR_OF_DAY, prayerMin / 60)
                             set(Calendar.MINUTE, prayerMin % 60)
@@ -87,27 +96,41 @@ class BootReceiver : BroadcastReceiver() {
                             muadhinId = muadhin.id
                         )
                         // Post-prayer adhkar (+10 min)
-                        ReminderNotifier.schedulePrayerReminder(
-                            context = context,
-                            requestCode = 6200 + idx,
-                            triggerAtMillis = targetCal.timeInMillis + 10 * 60_000L,
-                            title = "أذكار بعد صلاة ${prayer.labelAr} 🤍",
-                            body = "لا تنسَ أذكار ما بعد الصلاة: أستغفر الله (٣ مرات)، سبحان الله (٣٣)، الحمد لله (٣٣)، الله أكبر (٣٣)."
-                        )
-                        // Morning adhkar after Fajr (+20 min)
-                        if (prayer == PrayerType.FAJR) {
+                        if (p.adhkarRemindersEnabled) {
                             ReminderNotifier.schedulePrayerReminder(
                                 context = context,
-                                requestCode = 6300,
-                                triggerAtMillis = targetCal.timeInMillis + 20 * 60_000L,
-                                title = "أذكار الصباح 🌅",
-                                body = "حان وقت أذكار الصباح بعد صلاة الفجر — حصّن يومك بذكر الله 🤍"
+                                requestCode = 6200 + idx,
+                                triggerAtMillis = targetCal.timeInMillis + 10 * 60_000L,
+                                title = "أذكار بعد صلاة ${prayer.labelAr} 🤍",
+                                body = "لا تنسَ أذكار ما بعد الصلاة: أستغفر الله (٣ مرات)، سبحان الله (٣٣)، الحمد لله (٣٣)، الله أكبر (٣٣)."
                             )
+                            if (prayer == PrayerType.FAJR) {
+                                ReminderNotifier.schedulePrayerReminder(
+                                    context = context,
+                                    requestCode = 6300,
+                                    triggerAtMillis = targetCal.timeInMillis + 20 * 60_000L,
+                                    title = "أذكار الصباح 🌅",
+                                    body = "حان وقت أذكار الصباح بعد صلاة الفجر — حصّن يومك بذكر الله 🤍"
+                                )
+                            }
                         }
                     }
+                } else {
+                    PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, _ ->
+                        ReminderNotifier.cancelAlarm(context, 6000 + idx)
+                        ReminderNotifier.cancelAlarm(context, 6200 + idx)
+                    }
+                    ReminderNotifier.cancelAlarm(context, 6300)
                 }
                 if (p.halfHourDhikrEnabled) {
                     ReminderNotifier.scheduleHalfHourDhikr(context)
+                } else {
+                    ReminderNotifier.cancelHalfHourDhikr(context)
+                }
+                if (p.fastingRemindersEnabled) {
+                    ReminderNotifier.scheduleBothFastingReminders(context)
+                } else {
+                    ReminderNotifier.cancelBothFastingReminders(context)
                 }
                 if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
                     SohbaAlertService.start(context)
