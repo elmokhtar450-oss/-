@@ -858,6 +858,16 @@ private fun SohbaRootApp(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    IconButton(
+                                        onClick = { vm.shareApp(context) },
+                                        modifier = Modifier.testTag("global_share_app_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Share,
+                                            contentDescription = "مشاركة التطبيق",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     GlobalRefreshIconButton(
                                         isRefreshing = isRefreshing,
                                         onRefresh = doGlobalRefresh,

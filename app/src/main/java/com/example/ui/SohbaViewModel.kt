@@ -549,6 +549,10 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun shareApp(context: Context) {
+        com.example.util.ShareHelper.shareApp(context, whatsappUrl())
+    }
+
     fun syncCloudAccountProfile(uid: String, profile: com.example.data.cloud.CloudUserProfile) {
         viewModelScope.launch {
             repo.prefs.syncAccountProfile(
