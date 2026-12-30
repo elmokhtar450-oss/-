@@ -97,7 +97,8 @@ class SohbaAlertService : Service() {
         // 1) Cross-device Prayer Reminders — NOTIFICATION ONLY (high-importance heads-up, even when app closed!)
         registrations += db.collection("prayer_reminders")
             .whereEqualTo("receiverUid", uid)
-            .limit(200)
+            .whereEqualTo("status", "pending")
+            .limit(100)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
                 val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
@@ -105,7 +106,7 @@ class SohbaAlertService : Service() {
                     val rem = doc.toObject(CloudPrayerReminder::class.java, estimate) ?: continue
                     val createdMs = rem.createdAt?.toDate()?.time ?: System.currentTimeMillis()
                     val key = "rem_${rem.id}"
-                    if (rem.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
+                    if (rem.id.isNotBlank() && rem.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
                         markNotified(key)
                         ReminderNotifier.showNotification(
                             context = this,
@@ -121,7 +122,8 @@ class SohbaAlertService : Service() {
         // 2) Urgent "صحّيه!" Wake-Up Alarms — ONLY during Fajr window AND ONCE per Fajr!
         registrations += db.collection("wakeup_pings")
             .whereEqualTo("receiverUid", uid)
-            .limit(150)
+            .whereEqualTo("status", "pending")
+            .limit(100)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
                 val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
@@ -130,6 +132,7 @@ class SohbaAlertService : Service() {
                     val createdMs = ping.createdAt?.toDate()?.time ?: System.currentTimeMillis()
                     val key = "wake_${ping.id}"
                     if (
+                        ping.id.isNotBlank() &&
                         ping.status == "pending" &&
                         createdMs >= cutoffMs &&
                         !alreadyNotified(key) &&
@@ -147,21 +150,23 @@ class SohbaAlertService : Service() {
                 }
             }
 
-        // 3) Global "مين عايز يصحى" Fajr wake-up requests broadcast
-        initialWakeupsSkipped = false
+        // 3) Global "مين عايز يصحى" Fajr wake-up requests broadcast (30-min freshness cutoff so offline devices never miss recent requests)
         registrations += db.collection("fajr_wakeup")
             .limit(80)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
-                if (!initialWakeupsSkipped) {
-                    initialWakeupsSkipped = true
-                    qs.documents.forEach { markNotified("fw_${it.id}") }
-                    return@addSnapshotListener
-                }
+                val cutoffMs = System.currentTimeMillis() - 30L * 60_000L
                 for (doc in qs.documents) {
                     val entry = doc.toObject(CloudFajrWakeup::class.java, estimate) ?: continue
+                    val createdMs = entry.createdAt?.toDate()?.time ?: 0L
                     val key = "fw_${entry.id}"
-                    if (entry.userId != uid && entry.status == "waiting" && !alreadyNotified(key)) {
+                    if (
+                        entry.id.isNotBlank() &&
+                        entry.userId != uid &&
+                        entry.status == "waiting" &&
+                        createdMs >= cutoffMs &&
+                        !alreadyNotified(key)
+                    ) {
                         markNotified(key)
                         ReminderNotifier.showNotification(
                             context = this,
@@ -174,22 +179,23 @@ class SohbaAlertService : Service() {
                 }
             }
 
-        // 4) Admin Global Broadcast Messages ("الإرسال" from doctoromar)
-        initialAnnouncementsSkipped = false
+        // 4) Admin Global Broadcast Messages (24h freshness cutoff so users who reconnect still receive broadcasts!)
         registrations += db.collection("announcements")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(20)
             .addSnapshotListener { qs, _ ->
                 if (qs == null) return@addSnapshotListener
-                if (!initialAnnouncementsSkipped) {
-                    initialAnnouncementsSkipped = true
-                    qs.documents.forEach { markNotified("ann_${it.id}") }
-                    return@addSnapshotListener
-                }
+                val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60_000L
                 for (doc in qs.documents) {
                     val ann = doc.toObject(CloudAnnouncement::class.java, estimate) ?: continue
+                    val createdMs = ann.createdAt?.toDate()?.time ?: 0L
                     val key = "ann_${ann.id}"
-                    if (ann.activeAnnouncement && !alreadyNotified(key)) {
+                    if (
+                        ann.id.isNotBlank() &&
+                        ann.activeAnnouncement &&
+                        createdMs >= cutoffMs &&
+                        !alreadyNotified(key)
+                    ) {
                         markNotified(key)
                         ReminderNotifier.showNotification(
                             context = this,

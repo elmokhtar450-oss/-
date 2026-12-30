@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.example.data.local.QuranCatalog
+import com.example.data.local.SeedData
+import com.example.notifications.QuranPlaybackService
 import java.util.Locale
 
 data class AudioPlaybackState(
@@ -242,9 +245,13 @@ class AudioHelper(private val context: Context) {
             isPreparing = true,
             activeKey = key,
             title = title,
-            statusNote = if (isFallback) "جارٍ الاتصال بالسيرفر البديل للأذان..." else "جارٍ التحميل والتشغيل...",
+            statusNote = if (isFallback) "جارٍ الاتصال بالسيرفر البديل..." else "جارٍ التحميل والتشغيل...",
             isError = false
         )
+
+        if (key.startsWith("quran_")) {
+            QuranPlaybackService.ensureStarted(context)
+        }
 
         requestAudioFocus()
 
@@ -291,7 +298,12 @@ class AudioHelper(private val context: Context) {
                     false
                 }
                 setOnCompletionListener {
-                    stop()
+                    if (key.startsWith("quran_")) {
+                        // Automatically advance to the next Surah when a Surah finishes
+                        skipQuranSurah(+1)
+                    } else {
+                        stop()
+                    }
                 }
                 setOnErrorListener { _, _, _ ->
                     handleStreamFailure(
@@ -339,6 +351,28 @@ class AudioHelper(private val context: Context) {
             statusNote = errorMessage,
             isError = true
         )
+        if (key.startsWith("quran_")) {
+            QuranPlaybackService.stop(context)
+        }
+    }
+
+    fun skipQuranSurah(delta: Int) {
+        val currentKey = _state.value.activeKey ?: lastKey
+        val parsed = QuranPlaybackService.parseQuranKey(currentKey) ?: return
+        val (reciterId, currentSurah) = parsed
+        val reciter = SeedData.reciters.firstOrNull { it.id == reciterId } ?: SeedData.reciters.firstOrNull() ?: return
+        val nextNum = ((currentSurah - 1 + delta) % 114 + 114) % 114 + 1
+        val nextSurah = QuranCatalog.allSurahs.firstOrNull { it.number == nextNum } ?: return
+        val code = nextSurah.number.toString().padStart(3, '0')
+        val url = "${reciter.serverBaseUrl}$code.mp3"
+        val fallback = reciter.fallbackUrlProvider?.invoke(nextSurah.number)
+        lastKey = "quran_${reciter.id}_$code"
+        lastUrl = url
+        lastTitle = "سورة ${nextSurah.nameAr} • ${reciter.nameAr}"
+        lastFallbackUrl = fallback
+        releasePlayer()
+        progressJob?.cancel()
+        startStreamAttempt(lastKey!!, url, lastTitle, fallback, isFallback = false)
     }
 
     fun pause() {
@@ -371,9 +405,17 @@ class AudioHelper(private val context: Context) {
     }
 
     fun seekTo(positionMs: Int) {
+        val mp = mediaPlayer ?: return
         runCatching {
-            mediaPlayer?.seekTo(positionMs.coerceAtLeast(0))
-            _state.value = _state.value.copy(positionMs = positionMs.coerceAtLeast(0))
+            val dur = mp.duration.takeIf { it > 0 } ?: _state.value.durationMs
+            val maxSeek = if (dur > 500) dur - 250 else dur.coerceAtLeast(0)
+            val safeTarget = positionMs.coerceIn(0, maxSeek)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(safeTarget.toLong(), MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(safeTarget)
+            }
+            _state.value = _state.value.copy(positionMs = safeTarget)
         }
     }
 
@@ -439,11 +481,15 @@ class AudioHelper(private val context: Context) {
     }
 
     fun stop() {
+        val wasQuran = _state.value.activeKey?.startsWith("quran_") == true
         progressJob?.cancel()
         runCatching { tts?.stop() }
         releasePlayer()
         abandonAudioFocus()
         _state.value = AudioPlaybackState()
+        if (wasQuran) {
+            QuranPlaybackService.stop(context)
+        }
     }
 
     private fun releasePlayer() {

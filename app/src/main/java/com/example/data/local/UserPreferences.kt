@@ -22,8 +22,8 @@ data class UserPrefsState(
     val userName: String = "المستخدم الصالح",
     val userBio: String = "أحب الثبات على الصلاة ورفقة الخير",
     val avatarIndex: Int = 0,
-    val totalXp: Int = 340,
-    val weeklyXp: Int = 185,
+    val totalXp: Int = 0,
+    val weeklyXp: Int = 0,
     val streakDays: Int = 5,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val fontScale: Float = 1f,
@@ -141,8 +141,8 @@ class UserPreferences(private val context: Context) {
             userName = p[Keys.USER_NAME] ?: "المستخدم الصالح",
             userBio = p[Keys.USER_BIO] ?: "أحب الثبات على الصلاة ورفقة الخير",
             avatarIndex = p[Keys.AVATAR_INDEX] ?: 0,
-            totalXp = p[Keys.TOTAL_XP] ?: 340,
-            weeklyXp = p[Keys.WEEKLY_XP] ?: 185,
+            totalXp = p[Keys.TOTAL_XP] ?: 0,
+            weeklyXp = p[Keys.WEEKLY_XP] ?: 0,
             streakDays = p[Keys.STREAK_DAYS] ?: 5,
             themeMode = runCatching { ThemeMode.valueOf(p[Keys.THEME_MODE] ?: "SYSTEM") }
                 .getOrDefault(ThemeMode.SYSTEM),
@@ -305,8 +305,8 @@ class UserPreferences(private val context: Context) {
 
     suspend fun addXp(delta: Int) {
         context.dataStore.edit { p ->
-            val currentTotal = p[Keys.TOTAL_XP] ?: 340
-            val currentWeekly = p[Keys.WEEKLY_XP] ?: 185
+            val currentTotal = p[Keys.TOTAL_XP] ?: 0
+            val currentWeekly = p[Keys.WEEKLY_XP] ?: 0
             p[Keys.TOTAL_XP] = (currentTotal + delta).coerceAtLeast(0)
             p[Keys.WEEKLY_XP] = (currentWeekly + delta).coerceAtLeast(0)
         }

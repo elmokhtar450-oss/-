@@ -44,10 +44,12 @@ fun WirdReaderOverlay(
     startPage: Int,
     endPage: Int,
     fontScale: Float,
+    khatmahJuz: Int? = null,
     onDismiss: () -> Unit,
     onSaveAyah: (WirdPageAyah) -> Unit,
     onCompleteWird: (WirdPageAyah) -> Unit
 ) {
+    val isKhatmahJuz = khatmahJuz != null
     BackHandler(onBack = onDismiss)
     val context = LocalContext.current
     val safeStart = startPage.coerceIn(1, 604)
@@ -70,12 +72,14 @@ fun WirdReaderOverlay(
                 title = {
                     Column {
                         Text(
-                            "وردك اليومي ($totalPages ${if (totalPages == 1) "صفحة" else "صفحات"})",
+                            if (khatmahJuz != null) "الجزء $khatmahJuz من الختمة الجماعية ($totalPages صفحة)"
+                            else "وردك اليومي ($totalPages ${if (totalPages == 1) "صفحة" else "صفحات"})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            "من صفحة $safeStart إلى صفحة $safeEnd فقط",
+                            if (khatmahJuz != null) "الجزء كامل: من صفحة $safeStart إلى صفحة $safeEnd"
+                            else "من صفحة $safeStart إلى صفحة $safeEnd فقط",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -109,10 +113,10 @@ fun WirdReaderOverlay(
                 ) {
                     val saved = savedAyah
                     Text(
-                        text = if (saved != null) {
-                            "تم حفظ علامة الوقف عند: سورة ${saved.surahNameAr} • آية ${saved.ayah.numberInSurah} (صفحة ${saved.page}) ✓"
-                        } else {
-                            "اقرأ الصفحات المحددة ثم اضغط «حفظ الآية» على آخر آية لتفعيل زر انتهاء الورد اليومي."
+                        text = when {
+                            saved != null -> "تم حفظ علامة الوقف عند: سورة ${saved.surahNameAr} • آية ${saved.ayah.numberInSurah} (صفحة ${saved.page}) ✓"
+                            isKhatmahJuz -> "اقرأ الجزء $khatmahJuz كاملاً ثم اضغط «أتممت قراءة الجزء» لإغلاقه في الختمة الجماعية وإيقاف التذكير."
+                            else -> "اقرأ الصفحات المحددة ثم اضغط «حفظ الآية» على آخر آية لتفعيل زر انتهاء الورد اليومي."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = if (saved != null) FontWeight.Bold else FontWeight.Normal,
@@ -120,9 +124,13 @@ fun WirdReaderOverlay(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    val canComplete = saved != null || isKhatmahJuz
                     Button(
-                        onClick = { saved?.let(onCompleteWird) },
-                        enabled = saved != null,
+                        onClick = {
+                            val target = saved ?: ayahs.lastOrNull()
+                            if (target != null) onCompleteWird(target)
+                        },
+                        enabled = canComplete && ayahs.isNotEmpty(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MosqueEmerald,
                             contentColor = Color.White
@@ -134,14 +142,17 @@ fun WirdReaderOverlay(
                             .testTag("complete_daily_wird_button")
                     ) {
                         Icon(
-                            if (saved != null) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
+                            if (canComplete) Icons.Rounded.CheckCircle else Icons.Rounded.Lock,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (saved != null) "تم انتهاء الورد اليومي (+٤٠ نقطة)"
-                            else "احفظ آية أولاً لإتمام الورد",
+                            when {
+                                khatmahJuz != null -> "أتممت قراءة الجزء $khatmahJuz بالكامل ✓"
+                                saved != null -> "تم انتهاء الورد اليومي (+٤٠ نقطة)"
+                                else -> "احفظ آية أولاً لإتمام الورد"
+                            },
                             fontWeight = FontWeight.ExtraBold
                         )
                     }

@@ -23,10 +23,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -48,6 +50,7 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.ArefRuqaaFontFamily
 import com.example.ui.theme.MosqueEmerald
 import com.example.ui.theme.TajawalFontFamily
+import com.example.util.AudioHelper
 import com.example.util.AudioPlaybackState
 import com.example.util.ShareHelper
 
@@ -405,9 +408,12 @@ fun QuranScreen(
                 openedSurah = null
             },
             onCompleteKhatmahJuz = { round, juz ->
-                cloudVm?.completeActiveKhatmahJuz(round, juz) {
-                    openedSurah = null
-                }
+                cloudVm?.completeActiveKhatmahJuz(
+                    roundNumber = round,
+                    juzNumber = juz,
+                    onXpAwarded = { xp -> vm.awardBonusXp(xp) },
+                    onDone = { openedSurah = null }
+                )
             },
             reciterName = selectedReciter.nameAr,
             audioState = audioState,
@@ -416,6 +422,7 @@ fun QuranScreen(
             onToggleMemorized = { ayahNum, isMem -> vm.toggleMemorizedVerse(surah.number, ayahNum, isMem) },
             onBookmark = { ayahNum -> vm.saveBookmark(surah.number, surah.nameAr, ayahNum) },
             onPlayAudio = { vm.toggleRecitation(selectedReciter, surah) },
+            onSeekAudio = { ms -> vm.audio.seekTo(ms) },
             onDismiss = {
                 initialAyahNumber = 1
                 vm.clearActiveCustomWirdMode()
@@ -540,6 +547,7 @@ private fun SurahReaderDialog(
     onToggleMemorized: (Int, Boolean) -> Unit,
     onBookmark: (Int) -> Unit,
     onPlayAudio: () -> Unit,
+    onSeekAudio: (Int) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -639,6 +647,71 @@ private fun SurahReaderDialog(
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                    val isAudioActiveHere = audioState.activeKey == playingKey &&
+                        (audioState.isPlaying || audioState.isPaused || audioState.isPreparing)
+                    if (isAudioActiveHere) {
+                        var isDragging by remember(playingKey) { mutableStateOf(false) }
+                        var dragFrac by remember(playingKey) { mutableFloatStateOf(0f) }
+                        val liveFrac = if (audioState.durationMs > 0) {
+                            (audioState.positionMs.toFloat() / audioState.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        val showFrac = if (isDragging) dragFrac else liveFrac
+                        val showMs = if (isDragging) (dragFrac * audioState.durationMs).toInt() else audioState.positionMs
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                if (audioState.isPreparing) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
+                                } else if (audioState.durationMs > 0) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                AudioHelper.formatTimeMs(showMs),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Slider(
+                                                value = showFrac,
+                                                onValueChange = { f ->
+                                                    isDragging = true
+                                                    dragFrac = f.coerceIn(0f, 1f)
+                                                },
+                                                onValueChangeFinished = {
+                                                    onSeekAudio((dragFrac * audioState.durationMs).toInt())
+                                                    isDragging = false
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("surah_reader_seek_slider")
+                                            )
+                                            Text(
+                                                AudioHelper.formatTimeMs(audioState.durationMs),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = if (isDragging) {
+                                        "جارٍ التنقل إلى ${AudioHelper.formatTimeMs(showMs)}"
+                                    } else {
+                                        "بصوت $reciterName • اسحب الشريط لأي جزء في السورة"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                     if (activeKhatmah != null) {
                         val (roundNum, juzNum) = activeKhatmah
                         Surface(

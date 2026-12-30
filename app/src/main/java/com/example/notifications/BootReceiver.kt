@@ -73,6 +73,7 @@ class BootReceiver : BroadcastReceiver() {
                         val prayerMin = sched.timesMinutes[prayer] ?: return@forEachIndexed
                         if (!p.isPrayerReminderEnabled(prayer.key)) {
                             ReminderNotifier.cancelAlarm(context, 6000 + idx)
+                            ReminderNotifier.cancelAlarm(context, 1100 + idx)
                             ReminderNotifier.cancelAlarm(context, 6200 + idx)
                             return@forEachIndexed
                         }
@@ -95,32 +96,61 @@ class BootReceiver : BroadcastReceiver() {
                             fallbackUrl = fallback,
                             muadhinId = muadhin.id
                         )
-                        // Post-prayer adhkar (+10 min)
-                        if (p.adhkarRemindersEnabled) {
-                            ReminderNotifier.schedulePrayerReminder(
+                        // Pre-prayer reminder (e.g. 10 min before Adhan)
+                        if (p.preAdhanMinutes > 0) {
+                            ReminderNotifier.schedulePrePrayerAlarm(
                                 context = context,
-                                requestCode = 6200 + idx,
-                                triggerAtMillis = targetCal.timeInMillis + 10 * 60_000L,
-                                title = "أذكار بعد صلاة ${prayer.labelAr} 🤍",
-                                body = "لا تنسَ أذكار ما بعد الصلاة: أستغفر الله (٣ مرات)، سبحان الله (٣٣)، الحمد لله (٣٣)، الله أكبر (٣٣)."
+                                requestCode = 1100 + idx,
+                                prayerLabel = prayer.labelAr,
+                                prayerMinOfDay = prayerMin,
+                                preMinutes = p.preAdhanMinutes
                             )
-                            if (prayer == PrayerType.FAJR) {
-                                ReminderNotifier.schedulePrayerReminder(
-                                    context = context,
-                                    requestCode = 6300,
-                                    triggerAtMillis = targetCal.timeInMillis + 20 * 60_000L,
-                                    title = "أذكار الصباح 🌅",
-                                    body = "حان وقت أذكار الصباح بعد صلاة الفجر — حصّن يومك بذكر الله 🤍"
-                                )
-                            }
+                        } else {
+                            ReminderNotifier.cancelAlarm(context, 1100 + idx)
                         }
                     }
                 } else {
                     PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, _ ->
                         ReminderNotifier.cancelAlarm(context, 6000 + idx)
+                        ReminderNotifier.cancelAlarm(context, 1100 + idx)
+                    }
+                }
+                // Daily self-rescheduling Adhkar reminders (independent of Adhan mute toggle)
+                if (p.adhkarRemindersEnabled) {
+                    PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, prayer ->
+                        val prayerMin = sched.timesMinutes[prayer] ?: return@forEachIndexed
+                        ReminderNotifier.scheduleDailyClockAlarm(
+                            context = context,
+                            requestCode = 6200 + idx,
+                            targetMinOfDay = (prayerMin + 10) % 1440,
+                            title = "أذكار بعد صلاة ${prayer.labelAr} 🤍",
+                            body = "لا تنسَ أذكار ما بعد الصلاة: أستغفر الله (٣ مرات)، سبحان الله (٣٣)، الحمد لله (٣٣)، الله أكبر (٣٣)."
+                        )
+                        if (prayer == PrayerType.FAJR) {
+                            ReminderNotifier.scheduleDailyClockAlarm(
+                                context = context,
+                                requestCode = 6300,
+                                targetMinOfDay = (prayerMin + 20) % 1440,
+                                title = "أذكار الصباح 🌅",
+                                body = "حان وقت أذكار الصباح بعد صلاة الفجر — حصّن يومك بذكر الله 🤍"
+                            )
+                        }
+                        if (prayer == PrayerType.ASR) {
+                            ReminderNotifier.scheduleDailyClockAlarm(
+                                context = context,
+                                requestCode = 6301,
+                                targetMinOfDay = (prayerMin + 20) % 1440,
+                                title = "أذكار المساء 🌇",
+                                body = "حان وقت أذكار المساء — أمسينا وأمسى الملك لله، حصّن ليلتك بذكر الله 🤍"
+                            )
+                        }
+                    }
+                } else {
+                    PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, _ ->
                         ReminderNotifier.cancelAlarm(context, 6200 + idx)
                     }
                     ReminderNotifier.cancelAlarm(context, 6300)
+                    ReminderNotifier.cancelAlarm(context, 6301)
                 }
                 if (p.halfHourDhikrEnabled) {
                     ReminderNotifier.scheduleHalfHourDhikr(context)
@@ -131,6 +161,9 @@ class BootReceiver : BroadcastReceiver() {
                     ReminderNotifier.scheduleBothFastingReminders(context)
                 } else {
                     ReminderNotifier.cancelBothFastingReminders(context)
+                }
+                ReminderNotifier.getReservedKhatmahJuz(context)?.let { (round, juz) ->
+                    ReminderNotifier.scheduleHourlyKhatmahReminder(context, round, juz)
                 }
                 if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
                     SohbaAlertService.start(context)

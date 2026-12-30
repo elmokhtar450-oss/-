@@ -275,5 +275,256 @@ class AdhanAndAccountIsolationTest {
         assertEquals(false, state.isPrayerReminderEnabled(PrayerType.MAGHRIB.key))
         assertEquals(true, state.isPrayerReminderEnabled(PrayerType.ISHA.key))
     }
+
+    @Test
+    fun `pre prayer reminder schedules exact offset with rollover and midnight wraparound`() {
+        // Same day: now is 12:00, Asr is 15:15, offset 10 -> today at 15:05
+        val noonCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val sameDayMs = com.example.notifications.ReminderNotifier.nextPrePrayerTriggerMillis(
+            prayerMinOfDay = 15 * 60 + 15,
+            preMinutes = 10,
+            nowCal = noonCal
+        )
+        val sameDayCal = java.util.Calendar.getInstance().apply { timeInMillis = sameDayMs }
+        assertEquals(29, sameDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(15, sameDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(5, sameDayCal.get(java.util.Calendar.MINUTE))
+
+        // Already passed: now is 15:05, Asr is 15:15, offset 10 -> tomorrow at 15:05
+        val atTriggerCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 15, 5, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nextDayMs = com.example.notifications.ReminderNotifier.nextPrePrayerTriggerMillis(
+            prayerMinOfDay = 15 * 60 + 15,
+            preMinutes = 10,
+            nowCal = atTriggerCal
+        )
+        val nextDayCal = java.util.Calendar.getInstance().apply { timeInMillis = nextDayMs }
+        assertEquals(30, nextDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(15, nextDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(5, nextDayCal.get(java.util.Calendar.MINUTE))
+
+        // Midnight wraparound: prayer at 00:05, offset 10, now 22:00 -> same evening at 23:55
+        val lateCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 29, 22, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val wrapMs = com.example.notifications.ReminderNotifier.nextPrePrayerTriggerMillis(
+            prayerMinOfDay = 5,
+            preMinutes = 10,
+            nowCal = lateCal
+        )
+        val wrapCal = java.util.Calendar.getInstance().apply { timeInMillis = wrapMs }
+        assertEquals(29, wrapCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(23, wrapCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(55, wrapCal.get(java.util.Calendar.MINUTE))
+    }
+
+    @Test
+    fun `khatmah juz page ranges cover all 30 juzs cleanly from page 1 to 604`() {
+        val ranges = com.example.data.cloud.CloudConstants.JUZ_PAGE_RANGES
+        assertEquals(30, ranges.size)
+        assertEquals(1 to 21, ranges[1])
+        assertEquals(582 to 604, ranges[30])
+        for (juz in 1..30) {
+            val range = ranges[juz]
+            assertTrue("Juz $juz range must exist", range != null)
+            assertTrue("Juz $juz start <= end", range!!.first <= range.second)
+            if (juz > 1) {
+                val prev = ranges[juz - 1]!!
+                assertTrue("Juz $juz must start after Juz ${juz - 1} starts", range.first > prev.first)
+                assertTrue("Juz $juz must end after Juz ${juz - 1} ends", range.second > prev.second)
+            }
+        }
+    }
+
+    @Test
+    fun `cloud quiz codec round trips quiz metadata and questions cleanly`() {
+        val meta = com.example.data.cloud.CloudQuizCodec.encodeQuizMeta("السيرة النبوية", 150, 25)
+        val quizPost = com.example.data.cloud.CloudDailyProgramPost(
+            id = "quiz_doc_1",
+            sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ,
+            title = "غزوات الرسول ﷺ",
+            subtitle = meta
+        )
+        val questionPost = com.example.data.cloud.CloudDailyProgramPost(
+            id = "q_doc_1",
+            sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
+            title = "سؤال 1",
+            subtitle = "quiz_doc_1",
+            body = "في أي عام وقعت غزوة بدر؟",
+            optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(
+                listOf("1 هـ", "2 هـ", "3 هـ", "4 هـ")
+            ),
+            correctOptionIndex = 1,
+            answerText = "وقعت في السنة الثانية للهجرة"
+        )
+        val extracted = com.example.data.cloud.CloudQuizCodec.extractGlobalQuizzes(listOf(quizPost, questionPost))
+        assertEquals(1, extracted.size)
+        val item = extracted.first()
+        assertEquals("غزوات الرسول ﷺ", item.quiz.title)
+        assertEquals("السيرة النبوية", item.quiz.categoryLabel)
+        assertEquals(150, item.quiz.rewardXp)
+        assertEquals(25, item.quiz.durationSecondsPerQuestion)
+        assertEquals(1, item.questions.size)
+        val (_, q) = item.questions.first()
+        assertEquals("في أي عام وقعت غزوة بدر؟", q.questionText)
+        assertEquals("2 هـ", q.optionB)
+        assertEquals(1, q.correctIndex)
+        assertEquals("وقعت في السنة الثانية للهجرة", q.explanation)
+    }
+
+    @Test
+    fun `hourly khatmah reminder persists reserved juz and clears on cancel`() {
+        com.example.notifications.ReminderNotifier.scheduleHourlyKhatmahReminder(
+            context = context,
+            roundNumber = 3,
+            juzNumber = 12
+        )
+        assertEquals(
+            3 to 12,
+            com.example.notifications.ReminderNotifier.getReservedKhatmahJuz(context)
+        )
+
+        com.example.notifications.ReminderNotifier.cancelHourlyKhatmahReminder(context)
+        assertEquals(
+            null,
+            com.example.notifications.ReminderNotifier.getReservedKhatmahJuz(context)
+        )
+    }
+
+    @Test
+    fun `quran playback key parser extracts reciter id and surah number cleanly`() {
+        assertEquals(
+            "alafasy" to 2,
+            com.example.notifications.QuranPlaybackService.parseQuranKey("quran_alafasy_002")
+        )
+        assertEquals(
+            "abdul_basit" to 114,
+            com.example.notifications.QuranPlaybackService.parseQuranKey("quran_abdul_basit_114")
+        )
+        assertEquals(
+            null,
+            com.example.notifications.QuranPlaybackService.parseQuranKey("adhan_makkah")
+        )
+        assertEquals(
+            null,
+            com.example.notifications.QuranPlaybackService.parseQuranKey("quran_alafasy_999")
+        )
+        assertEquals(
+            null,
+            com.example.notifications.QuranPlaybackService.parseQuranKey(null)
+        )
+    }
+
+    @Test
+    fun `new accounts start at zero xp and accumulate points across activities`() = runTest {
+        val prefs = UserPreferences(context)
+        prefs.clearForNewAccount("uid_unified_test")
+        assertEquals(0, prefs.state.first().totalXp)
+
+        // Prayer on time (+15)
+        prefs.addXp(15)
+        // Daily religious question (+15)
+        prefs.addXp(15)
+        // Quiz reward (+80)
+        prefs.addXp(80)
+        // Shared Khatmah juz (+40)
+        prefs.addXp(40)
+        // First Quran Surah listen (+5)
+        prefs.addXp(5)
+        // Sohba prayer reminder (+5)
+        prefs.addXp(5)
+
+        val state = prefs.state.first()
+        assertEquals(160, state.totalXp)
+        assertEquals(160, state.weeklyXp)
+    }
+
+    @Test
+    fun `daily adhkar alarm trigger handles same day and next day rollover cleanly`() {
+        val morningCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 30, 5, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        // Target 15:35 (Evening Adhkar) from 05:00 -> same day 15:35
+        val sameDayMs = com.example.notifications.ReminderNotifier.nextDailyTriggerMillis(
+            targetMinOfDay = 15 * 60 + 35,
+            nowCal = morningCal
+        )
+        val sameDayCal = java.util.Calendar.getInstance().apply { timeInMillis = sameDayMs }
+        assertEquals(30, sameDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(15, sameDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(35, sameDayCal.get(java.util.Calendar.MINUTE))
+
+        // Target 05:00 from 05:00 (already reached) -> next day Dec 31 at 05:00
+        val nextDayMs = com.example.notifications.ReminderNotifier.nextDailyTriggerMillis(
+            targetMinOfDay = 5 * 60,
+            nowCal = morningCal
+        )
+        val nextDayCal = java.util.Calendar.getInstance().apply { timeInMillis = nextDayMs }
+        assertEquals(31, nextDayCal.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(5, nextDayCal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(0, nextDayCal.get(java.util.Calendar.MINUTE))
+    }
+
+    @Test
+    fun `half hour dhikr reminder persists and respects saved step index`() {
+        com.example.notifications.ReminderNotifier.scheduleHalfHourDhikr(context, stepIndex = 3)
+        val prefs = context.getSharedPreferences("sohba_dhikr_cycle", Context.MODE_PRIVATE)
+        assertEquals(3, prefs.getInt("step_index", -1))
+
+        // Calling without an explicit stepIndex (-1) must keep step 3 instead of resetting to 0
+        com.example.notifications.ReminderNotifier.scheduleHalfHourDhikr(context)
+        assertEquals(3, prefs.getInt("step_index", -1))
+    }
+
+    @Test
+    fun `app update policy round trips json compares versions and enforces update safely`() {
+        val policy = com.example.data.cloud.AppUpdatePolicy(
+            enabled = true,
+            forceUpdate = true,
+            latestVersionCode = 3,
+            latestVersionName = "1.2",
+            title = "تحديث مهم",
+            message = "يرجى التحديث للمتابعة",
+            primaryStoreUrl = "https://galaxystore.samsung.com/detail/com.aistudio.sohbasaliha.mrxqkp",
+            uptodownUrl = "sohba.en.uptodown.com/android",
+            appGalleryUrl = "javascript:alert(1)" // must be rejected
+        )
+        val parsed = com.example.data.cloud.AppUpdatePolicy.fromJson(policy.toJsonString())
+        assertEquals(true, parsed.enabled)
+        assertEquals(true, parsed.forceUpdate)
+        assertEquals(3, parsed.latestVersionCode)
+        assertEquals("1.2", parsed.latestVersionName)
+        assertEquals(
+            listOf("primary", "uptodown"),
+            parsed.availableStoreLinks().map { it.id }
+        )
+        assertEquals(
+            "https://sohba.en.uptodown.com/android",
+            parsed.availableStoreLinks().last().url
+        )
+
+        // Older installed version must trigger update
+        assertTrue(parsed.isUpdateRequired(installedVersionCode = 2, installedVersionName = "1.1"))
+        // Equal or newer version must NOT trigger update
+        assertEquals(false, parsed.isUpdateRequired(installedVersionCode = 3, installedVersionName = "1.2"))
+        assertEquals(false, parsed.isUpdateRequired(installedVersionCode = 4, installedVersionName = "1.3"))
+        // Disabled policy must never block
+        assertEquals(false, parsed.copy(enabled = false).isUpdateRequired(1, "1.0"))
+        // SemVer handles multi-digit minor versions properly (1.10 > 1.9)
+        assertTrue(com.example.data.cloud.AppUpdatePolicy.compareSemVer("1.10", "1.9") > 0)
+        // Name-only bump works when latestVersionCode is 0
+        val nameOnly = parsed.copy(latestVersionCode = 0, latestVersionName = "1.2")
+        assertTrue(nameOnly.isUpdateRequired(installedVersionCode = 2, installedVersionName = "1.1"))
+        assertEquals(false, nameOnly.isUpdateRequired(installedVersionCode = 2, installedVersionName = "1.2"))
+    }
 }
+
+
 

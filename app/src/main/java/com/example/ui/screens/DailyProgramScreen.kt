@@ -97,11 +97,14 @@ fun DailyProgramScreen(
 
     val cloudWakeups by (cloudVm?.fajrWakeups?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val sentWakeupPings by (cloudVm?.sentWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudDailyPosts by (cloudVm?.dailyProgramPosts?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudGlobalQuizzes by (cloudVm?.globalQuizzes?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val myCloudUid = cloudVm?.uid.orEmpty()
 
     var openedItemIndex by remember { mutableStateOf<Int?>(null) }
     var dailyRelQuestionIdx by remember(todayDateKey) { mutableIntStateOf(-1) }
     var dailyGenQuestionIdx by remember(todayDateKey) { mutableIntStateOf(-1) }
+    val cloudPostAnswers = remember { mutableStateMapOf<String, Int>() }
 
     BackHandler(enabled = openedItemIndex != null) {
         openedItemIndex = null
@@ -120,6 +123,11 @@ fun DailyProgramScreen(
     val todayKey = remember(todayDateKey) { todayDateKey }
     val baqarahDoneToday = prefs.baqarahLastTwoReadDate == todayKey
     val generalQs = remember(dailyPosts) { dailyPosts.filter { it.typeKey == "quiz_general" } }
+    val cloudReligionQs = remember(cloudDailyPosts) { cloudDailyPosts.filter { it.sectionKey == "quiz_religion" } }
+    val cloudGeneralQs = remember(cloudDailyPosts) { cloudDailyPosts.filter { it.sectionKey == "quiz_general" } }
+    val mergedQuizzes = remember(cloudGlobalQuizzes, quizzes) {
+        cloudGlobalQuizzes.map { it.quiz } + quizzes
+    }
     val nowMin = remember(tick) { FajrWakeHelper.currentMinutesOfDay() }
     val isFajrWindowOpen = remember(schedule, nowMin) {
         FajrWakeHelper.isFajrWakeWindowActive(schedule, nowMin)
@@ -162,7 +170,7 @@ fun DailyProgramScreen(
                     0 -> if (prefs.wirdCompletedDate == todayKey) "أتممت اليوم ✓" else "ص ${prefs.wirdStartPage.coerceIn(1, 604)}"
                     1 -> "متجدد يومياً"
                     2 -> if (isFajrWindowOpen) "مفتوح الآن • $activeWakeCount" else "$activeWakeCount طلب"
-                    3 -> "${quizzes.size} مسابقة"
+                    3 -> "${mergedQuizzes.size} مسابقة"
                     else -> null
                 }
                 Card(
@@ -300,9 +308,16 @@ fun DailyProgramScreen(
 
         if (activeItem.index == 3) {
             CompetitionsTabContent(
-                quizzes = quizzes,
+                quizzes = mergedQuizzes,
                 attempts = attempts,
-                onStartQuiz = { vm.startQuiz(it) }
+                onStartQuiz = { selected ->
+                    val cloudMatch = cloudGlobalQuizzes.firstOrNull { it.quiz.id == selected.id }
+                    if (cloudMatch != null) {
+                        vm.startCloudQuiz(cloudMatch.quiz, cloudMatch.questions.map { it.second })
+                    } else {
+                        vm.startQuiz(selected)
+                    }
+                }
             )
         } else {
             LazyColumn(
@@ -524,9 +539,13 @@ fun DailyProgramScreen(
                                     selectedIndex = dailyRelQuestionIdx,
                                     onSelect = { idx ->
                                         dailyRelQuestionIdx = idx
-                                        if (idx == dailyBundle.religiousQuestion.correctIndex) {
-                                            vm.showToast("أحسنت! إجابة صحيحة ✓")
-                                        }
+                                        vm.recordQuestionAnswerXp(
+                                            key = "daily_rel_$todayKey",
+                                            selectedIndex = idx,
+                                            correctIndex = dailyBundle.religiousQuestion.correctIndex,
+                                            xpReward = 15,
+                                            correctToast = "أحسنت! إجابة صحيحة (+١٥ نقطة في ترتيب الصحبة) 🤍"
+                                        )
                                     },
                                     onShare = {
                                         ShareHelper.shareText(
@@ -534,6 +553,30 @@ fun DailyProgramScreen(
                                             "سؤال ديني اليوم",
                                             "${dailyBundle.religiousQuestion.questionAr}\n\nاختبر معلوماتك في تطبيق الصحبة الصالحة!"
                                         )
+                                    }
+                                )
+                            }
+                        }
+                        if (cloudReligionQs.isNotEmpty()) {
+                            items(cloudReligionQs, key = { "cloud_relq_${it.id}" }) { cq ->
+                                val mapped = com.example.data.cloud.CloudQuizCodec.toDailyPostEntity(
+                                    cq,
+                                    answeredIndex = cloudPostAnswers[cq.id] ?: -1
+                                )
+                                DailyQuestionCard(
+                                    post = mapped,
+                                    onSelectOption = { idx ->
+                                        cloudPostAnswers[cq.id] = idx
+                                        vm.recordQuestionAnswerXp(
+                                            key = "cloud_post_${cq.id}",
+                                            selectedIndex = idx,
+                                            correctIndex = mapped.correctIndex,
+                                            xpReward = 15,
+                                            correctToast = "أحسنت! إجابة صحيحة (+١٥ نقطة في ترتيب الصحبة) 🤍"
+                                        )
+                                    },
+                                    onShare = {
+                                        ShareHelper.shareText(context, cq.title, "${cq.body}\n\nاختبر معلوماتك في تطبيق الصحبة الصالحة!")
                                     }
                                 )
                             }
@@ -713,9 +756,13 @@ fun DailyProgramScreen(
                                 selectedIndex = dailyGenQuestionIdx,
                                 onSelect = { idx ->
                                     dailyGenQuestionIdx = idx
-                                    if (idx == dailyBundle.generalQuestion.correctIndex) {
-                                        vm.showToast("أحسنت! معلومة صحيحة ✓")
-                                    }
+                                    vm.recordQuestionAnswerXp(
+                                        key = "daily_gen_$todayKey",
+                                        selectedIndex = idx,
+                                        correctIndex = dailyBundle.generalQuestion.correctIndex,
+                                        xpReward = 15,
+                                        correctToast = "أحسنت! معلومة صحيحة (+١٥ نقطة في ترتيب الصحبة) 🤍"
+                                    )
                                 },
                                 onShare = {
                                     ShareHelper.shareText(
@@ -725,6 +772,30 @@ fun DailyProgramScreen(
                                     )
                                 }
                             )
+                        }
+                        if (cloudGeneralQs.isNotEmpty()) {
+                            items(cloudGeneralQs, key = { "cloud_genq_${it.id}" }) { cq ->
+                                val mapped = com.example.data.cloud.CloudQuizCodec.toDailyPostEntity(
+                                    cq,
+                                    answeredIndex = cloudPostAnswers[cq.id] ?: -1
+                                )
+                                DailyQuestionCard(
+                                    post = mapped,
+                                    onSelectOption = { idx ->
+                                        cloudPostAnswers[cq.id] = idx
+                                        vm.recordQuestionAnswerXp(
+                                            key = "cloud_post_${cq.id}",
+                                            selectedIndex = idx,
+                                            correctIndex = mapped.correctIndex,
+                                            xpReward = 15,
+                                            correctToast = "أحسنت! معلومة صحيحة (+١٥ نقطة في ترتيب الصحبة) 🤍"
+                                        )
+                                    },
+                                    onShare = {
+                                        ShareHelper.shareText(context, cq.title, "${cq.body}\n\nاختبر معلوماتك في تطبيق الصحبة الصالحة!")
+                                    }
+                                )
+                            }
                         }
                         if (generalQs.isNotEmpty()) {
                             items(generalQs, key = { "genq_${it.id}" }) { q ->

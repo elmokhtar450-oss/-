@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -70,6 +71,7 @@ fun SohbaScreen(
 
     var section by remember { mutableIntStateOf(0) }
     var reminderTarget by remember { mutableStateOf<CloudSohbaMember?>(null) }
+    var pendingJuzChoice by remember { mutableStateOf<Int?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(requestedSection) {
@@ -176,15 +178,32 @@ fun SohbaScreen(
                 myUid = myUid,
                 onTapJuz = { juzNumber ->
                     if (cloudVm != null) {
-                        cloudVm.onTapKhatmahJuz(juzNumber) { surahNum, ayahNum ->
-                            vm.openQuranAt(surahNum, ayahNum)
+                        val existing = khatmahJuzMap[juzNumber]
+                        when {
+                            existing == null || existing.status == "available" -> {
+                                pendingJuzChoice = juzNumber
+                            }
+                            existing.status == "reserved" && existing.ownerUid == myUid -> {
+                                val range = CloudConstants.JUZ_PAGE_RANGES[juzNumber] ?: (1 to 21)
+                                vm.openKhatmahJuzReader(khatmahMeta.roundNumber, juzNumber, range.first, range.second)
+                            }
+                            existing.status == "reserved" -> {
+                                vm.showToast("الجزء $juzNumber محجوز لـ ${existing.ownerName} ولا يمكن لأحد التعديل عليه")
+                            }
+                            else -> {
+                                vm.showToast("الجزء $juzNumber مكتمل ومغلق نهائياً ✓")
+                            }
                         }
                     } else {
                         vm.showToast("سجّل دخولك أولاً للمشاركة في الختمة العالمية")
                     }
                 },
                 onCompleteMyJuz = { roundNum, juzNumber ->
-                    cloudVm?.completeActiveKhatmahJuz(roundNum, juzNumber)
+                    cloudVm?.completeActiveKhatmahJuz(
+                        roundNumber = roundNum,
+                        juzNumber = juzNumber,
+                        onXpAwarded = { xp -> vm.awardBonusXp(xp) }
+                    )
                 }
             )
             2 -> GlobalLeaderboardTabContent(
@@ -193,6 +212,92 @@ fun SohbaScreen(
                 hideSelf = prefs.hideFromLeaderboard
             )
         }
+    }
+
+    // Reserve vs Read Now Dialog for Shared Khatmah Juz
+    pendingJuzChoice?.let { juzNum ->
+        val range = CloudConstants.JUZ_PAGE_RANGES[juzNum] ?: (1 to 21)
+        AlertDialog(
+            onDismissRequest = { pendingJuzChoice = null },
+            icon = {
+                Icon(
+                    Icons.AutoMirrored.Rounded.MenuBook,
+                    contentDescription = null,
+                    tint = MosqueEmerald
+                )
+            },
+            title = {
+                Text(
+                    "الجزء $juzNum (صفحة ${range.first} – ${range.second})",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "تحب تحجز الجزء وتقرأه بعدين ولا تقرأه دلوقتي على طول؟",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MosqueEmerald.copy(alpha = 0.1f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "⏰ لو حجزته، هيفضل محجوز باسمك وهنفكّرك كل ساعة بإشعار إن عليك ورد لازم تقرأه لحد ما تنهيه.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MosqueEmerald,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            pendingJuzChoice = null
+                            cloudVm?.onTapKhatmahJuz(juzNum) { round, j, s, e ->
+                                vm.openKhatmahJuzReader(round, j, s, e)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MosqueEmerald,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("khatmah_read_now_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("اقرأ الجزء كامل الآن", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            pendingJuzChoice = null
+                            cloudVm?.reserveKhatmahJuzOnly(juzNum)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("khatmah_reserve_only_btn")
+                    ) {
+                        Icon(Icons.Rounded.AlarmAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("حجز للقراءة لاحقاً (تذكير كل ساعة)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { pendingJuzChoice = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 
     // Prayer Reminder Picker Dialog (ONLY prayers whose Adhan time has arrived today!)
@@ -297,7 +402,8 @@ fun SohbaScreen(
                             receiver = member,
                             prayer = selectedPrayer,
                             customMessage = msg,
-                            prayerHasArrived = selectedHasArrived
+                            prayerHasArrived = selectedHasArrived,
+                            onXpAwarded = { xp -> vm.awardBonusXp(xp) }
                         ) {
                             reminderTarget = null
                         }
@@ -915,7 +1021,7 @@ private fun GlobalLeaderboardTabContent(
             SohbaMiniBanner(
                 imageRes = R.drawable.img_daily_card_bg,
                 title = "لوحة الشرف العالمية",
-                subtitle = "«وفي ذلك فليتنافس المتنافسون» • ترتيب جميع الأعضاء حول العالم"
+                subtitle = "تجمع نقاط كل أنشطتك تلقائياً: الصلاة • القرآن والختمة • المسابقات • الأسئلة • الأذكار والمهام"
             )
         }
         items(ranked.size, key = { "lb_${ranked[it].userId}" }) { index ->

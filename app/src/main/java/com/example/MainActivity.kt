@@ -31,10 +31,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -190,7 +192,8 @@ class MainActivity : ComponentActivity() {
                                     initializer {
                                         CloudSyncViewModel(
                                             repo = CloudRepository.getInstance(context),
-                                            uid = uid
+                                            uid = uid,
+                                            appContext = context.applicationContext
                                         )
                                     }
                                 }
@@ -220,7 +223,16 @@ class MainActivity : ComponentActivity() {
                             LaunchedEffect(uid, userProfile, syncedLocalUid) {
                                 val p = userProfile
                                 if (syncedLocalUid == uid && p != null && p.profileCompleted) {
-                                    vm.syncCloudAccountProfile(uid, p)
+                                    // Pull admin remote XP updates only when no local XP push is in flight
+                                    val syncedVal = cloudVm.lastKnownSyncedXp()
+                                    val adminChangedXp = syncedVal != null &&
+                                        p.xp != syncedVal &&
+                                        p.xp != prefs.totalXp &&
+                                        !cloudVm.hasRecentXpSync(5000L)
+                                    vm.syncCloudAccountProfile(uid, p, allowXpOverwrite = adminChangedXp)
+                                    if (syncedVal == null || adminChangedXp) {
+                                        cloudVm.markXpHydrated(p.xp, p.streakDays)
+                                    }
                                 }
                             }
 
@@ -321,6 +333,44 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            // Mirror fresh global admin broadcasts as notifications (deduped with SohbaAlertService)
+                            val globalAnnouncements by cloudVm.announcements.collectAsState()
+                            LaunchedEffect(globalAnnouncements, userProfile?.activeAccount) {
+                                if (userProfile?.activeAccount == false) return@LaunchedEffect
+                                val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60_000L
+                                globalAnnouncements.forEach { ann ->
+                                    val key = "ann_${ann.id}"
+                                    val createdMs = ann.createdAt?.toDate()?.time ?: 0L
+                                    if (
+                                        ann.id.isNotBlank() &&
+                                        ann.activeAnnouncement &&
+                                        createdMs >= cutoffMs &&
+                                        !alertPrefs.getBoolean(key, false)
+                                    ) {
+                                        alertPrefs.edit().putBoolean(key, true).apply()
+                                        ReminderNotifier.showNotification(
+                                            context = context,
+                                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
+                                            notificationId = 7700 + (ann.id.hashCode() and 0x7FFF),
+                                            title = ann.title.ifBlank { "رسالة من إدارة الصحبة الصالحة" },
+                                            body = ann.body
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Unified live sync: EVERY activity's XP (prayers, quizzes, questions, adhkar, tasbih, quran, khatmah, tasks, reminders)
+                            // updates the user's global Sohba leaderboard score automatically!
+                            LaunchedEffect(uid, userProfile?.profileCompleted, prefs.totalXp, prefs.streakDays, syncedLocalUid) {
+                                if (syncedLocalUid == uid && userProfile?.profileCompleted == true) {
+                                    kotlinx.coroutines.delay(400L)
+                                    cloudVm.syncTotalXp(
+                                        xp = prefs.totalXp,
+                                        streakDays = prefs.streakDays
+                                    )
+                                }
+                            }
+
                             // Sync today's prayer checkmarks live to worldwide Sohba directory (only AFTER local logs are isolated to this uid!)
                             LaunchedEffect(todayPrayers, userProfile?.profileCompleted, todayDateKey, syncedLocalUid) {
                                 if (syncedLocalUid == uid && userProfile?.profileCompleted == true) {
@@ -339,6 +389,22 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            val updatePolicy by cloudVm.appUpdatePolicy.collectAsState()
+                            val updateRequired = remember(updatePolicy) {
+                                updatePolicy.isUpdateRequired(
+                                    installedVersionCode = BuildConfig.VERSION_CODE,
+                                    installedVersionName = BuildConfig.VERSION_NAME
+                                )
+                            }
+                            val policyKey = remember(updatePolicy) {
+                                "${updatePolicy.latestVersionCode}:${updatePolicy.latestVersionName}:${updatePolicy.forceUpdate}"
+                            }
+                            var dismissedOptionalUpdateKey by remember { mutableStateOf<String?>(null) }
+                            var adminBypassedUpdateKey by remember { mutableStateOf<String?>(null) }
+                            val shouldShowUpdateGate = updateRequired &&
+                                adminBypassedUpdateKey != policyKey &&
+                                (updatePolicy.forceUpdate || dismissedOptionalUpdateKey != policyKey)
+
                             when {
                                 !profileLoaded -> {
                                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -353,6 +419,23 @@ class MainActivity : ComponentActivity() {
                                         onSignOut = {
                                             SohbaAlertService.stop(context)
                                             vm.logout()
+                                        }
+                                    )
+                                }
+                                shouldShowUpdateGate -> {
+                                    com.example.ui.components.ForceUpdateGate(
+                                        policy = updatePolicy,
+                                        installedVersionName = BuildConfig.VERSION_NAME,
+                                        installedVersionCode = BuildConfig.VERSION_CODE,
+                                        isAdmin = cloudVm.isCloudAdmin,
+                                        onOpenUrlFailed = {
+                                            vm.showToast("تعذر فتح رابط المتجر — تأكد من تثبيت المتجر أو تجربة رابط آخر")
+                                        },
+                                        onDismissOptional = {
+                                            dismissedOptionalUpdateKey = policyKey
+                                        },
+                                        onAdminBypass = {
+                                            adminBypassedUpdateKey = policyKey
                                         }
                                     )
                                 }
@@ -805,14 +888,23 @@ private fun SohbaRootApp(
             startPage = sub.startPage,
             endPage = sub.endPage,
             fontScale = prefs.fontScale,
+            khatmahJuz = sub.khatmahJuz,
             onDismiss = { vm.closeSubScreen() },
             onSaveAyah = { item ->
                 vm.saveBookmark(item.surahNumber, item.surahNameAr, item.ayah.numberInSurah)
                 vm.showToast("تم حفظ علامة الوقف: ${item.surahNameAr} آية ${item.ayah.numberInSurah} ✓")
             },
             onCompleteWird = { saved ->
-                val count = (sub.endPage - sub.startPage + 1).coerceAtLeast(1)
-                vm.completeWirdWithSavedAyah(saved, count)
+                if (sub.khatmahRound != null && sub.khatmahJuz != null) {
+                    cloudVm.completeActiveKhatmahJuz(
+                        roundNumber = sub.khatmahRound,
+                        juzNumber = sub.khatmahJuz,
+                        onXpAwarded = { xp -> vm.awardBonusXp(xp) }
+                    )
+                } else {
+                    val count = (sub.endPage - sub.startPage + 1).coerceAtLeast(1)
+                    vm.completeWirdWithSavedAyah(saved, count)
+                }
                 vm.closeSubScreen()
             }
         )
@@ -1078,6 +1170,9 @@ private fun SohbaRootApp(
                                         else if (audioState.isError) vm.audio.retryLastStream()
                                         else vm.audio.stop()
                                     },
+                                    onPrev = { vm.audio.skipQuranSurah(-1) },
+                                    onNext = { vm.audio.skipQuranSurah(+1) },
+                                    onSeek = { ms -> vm.audio.seekTo(ms) },
                                     onRetry = { vm.audio.retryLastStream() },
                                     onStop = { vm.audio.stop() }
                                 )
@@ -1172,12 +1267,27 @@ private fun SohbaRootApp(
 private fun MiniAudioPlayerBar(
     state: AudioPlaybackState,
     onPlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Int) -> Unit,
     onRetry: () -> Unit,
     onStop: () -> Unit
 ) {
     val container = if (state.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
     val content = if (state.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
-    val progress = if (state.durationMs > 0) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
+    val isQuran = state.activeKey?.startsWith("quran_") == true
+
+    var isDragging by remember(state.activeKey) { mutableStateOf(false) }
+    var dragFraction by remember(state.activeKey) { mutableFloatStateOf(0f) }
+    val liveFraction = if (state.durationMs > 0) {
+        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val displayFraction = if (isDragging) dragFraction else liveFraction
+    val displayedPosMs = if (isDragging) {
+        (dragFraction * state.durationMs).toInt().coerceIn(0, state.durationMs.coerceAtLeast(0))
+    } else {
+        state.positionMs
+    }
 
     Surface(
         color = container,
@@ -1189,27 +1299,22 @@ private fun MiniAudioPlayerBar(
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(18.dp))
     ) {
-        Column {
+        Column(modifier = Modifier.padding(bottom = 2.dp)) {
             if (state.isPreparing) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
-            } else if (state.durationMs > 0) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(3.dp)
-                )
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     if (state.isError) Icons.Rounded.ErrorOutline else Icons.Rounded.GraphicEq,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = state.title.ifBlank { "مشغل الصوت" },
@@ -1218,37 +1323,104 @@ private fun MiniAudioPlayerBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val timeLabel = if (state.durationMs > 0) {
-                        "${AudioHelper.formatTimeMs(state.positionMs)} / ${AudioHelper.formatTimeMs(state.durationMs)}"
-                    } else {
-                        state.statusNote.orEmpty()
+                    val subtitleLabel = when {
+                        isDragging && state.durationMs > 0 ->
+                            "التنقل إلى ${AudioHelper.formatTimeMs(displayedPosMs)} من ${AudioHelper.formatTimeMs(state.durationMs)}"
+                        isQuran && state.isPlaying ->
+                            "يعمل في الخلفية والستارة • اسحب الشريط للتقديم أو التأخير"
+                        isQuran && state.isPaused ->
+                            "متوقف مؤقتاً • اسحب الشريط للتنقل"
+                        else -> state.statusNote.orEmpty()
                     }
                     Text(
-                        text = timeLabel,
+                        text = subtitleLabel,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (state.isError) {
-                    IconButton(onClick = onRetry) {
+                    IconButton(onClick = onRetry, modifier = Modifier.testTag("mini_audio_retry_btn")) {
                         Icon(
                             Icons.Rounded.Refresh,
                             contentDescription = "إعادة محاولة تشغيل الصوت",
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 } else if (state.activeKey != null) {
-                    IconButton(onClick = onPlayPause) {
+                    if (isQuran) {
+                        IconButton(onClick = onPrev, modifier = Modifier.testTag("mini_audio_prev_btn")) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "السورة السابقة",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onPlayPause, modifier = Modifier.testTag("mini_audio_play_pause_btn")) {
                         Icon(
                             if (state.isPlaying) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
                             contentDescription = if (state.isPlaying) "إيقاف مؤقت" else "استئناف",
                             modifier = Modifier.size(30.dp)
                         )
                     }
+                    if (isQuran) {
+                        IconButton(onClick = onNext, modifier = Modifier.testTag("mini_audio_next_btn")) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "السورة التالية",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
                 }
-                IconButton(onClick = onStop) {
+                IconButton(onClick = onStop, modifier = Modifier.testTag("mini_audio_stop_btn")) {
                     Icon(Icons.Rounded.Close, contentDescription = "إغلاق المشغل")
+                }
+            }
+            if (state.durationMs > 0 && !state.isError && state.activeKey != null) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = AudioHelper.formatTimeMs(displayedPosMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = content.copy(alpha = 0.85f)
+                        )
+                        Slider(
+                            value = displayFraction,
+                            onValueChange = { frac ->
+                                isDragging = true
+                                dragFraction = frac.coerceIn(0f, 1f)
+                            },
+                            onValueChangeFinished = {
+                                val target = (dragFraction * state.durationMs).toInt()
+                                onSeek(target)
+                                isDragging = false
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 32.dp)
+                                .testTag("mini_audio_seek_slider"),
+                            colors = SliderDefaults.colors(
+                                thumbColor = content,
+                                activeTrackColor = content,
+                                inactiveTrackColor = content.copy(alpha = 0.28f)
+                            )
+                        )
+                        Text(
+                            text = AudioHelper.formatTimeMs(state.durationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = content.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
         }

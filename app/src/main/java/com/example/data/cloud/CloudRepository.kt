@@ -228,6 +228,32 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun syncUserXpToCloud(
+        uid: String,
+        xp: Int,
+        streakDays: Int
+    ): Result<Unit> {
+        val safeXp = xp.coerceAtLeast(0)
+        val safeStreak = streakDays.coerceAtLeast(0)
+        val payload = mapOf(
+            "xp" to safeXp,
+            "streakDays" to safeStreak,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            val batch = db.batch()
+            batch.update(db.document("users/$uid"), payload)
+            batch.update(db.document("sohba_directory/$uid"), payload)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid + sohba_directory/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchUserProfileOnce(uid: String): CloudUserProfile? {
         return runCatching {
             val snap = db.document("users/$uid").get().await()
@@ -557,7 +583,10 @@ class CloudRepository(private val db: FirebaseFirestore) {
             }
     }
 
-    suspend fun saveDailyProgramPost(post: CloudDailyProgramPost, updatedBy: String): Result<Unit> {
+    suspend fun saveDailyProgramPost(post: CloudDailyProgramPost, updatedBy: String): Result<Unit> =
+        saveDailyProgramPostWithId(post, updatedBy).map { Unit }
+
+    suspend fun saveDailyProgramPostWithId(post: CloudDailyProgramPost, updatedBy: String): Result<String> {
         val col = "daily_program_posts"
         val docRef = if (post.id.isNotBlank()) db.document("$col/${post.id}") else db.collection(col).document()
         return try {
@@ -578,7 +607,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
                 map["createdAt"] = FieldValue.serverTimestamp()
             }
             docRef.set(map, SetOptions.merge()).await()
-            Result.success(Unit)
+            Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

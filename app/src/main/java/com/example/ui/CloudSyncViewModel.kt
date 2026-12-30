@@ -19,7 +19,8 @@ import java.util.Locale
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudSyncViewModel(
     private val repo: CloudRepository,
-    val uid: String
+    val uid: String,
+    private val appContext: Context
 ) : ViewModel() {
 
     val userEmail: String
@@ -91,10 +92,18 @@ class CloudSyncViewModel(
         .map { list -> list.associate { it.configKey to it.value } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    val appUpdatePolicy: StateFlow<AppUpdatePolicy> = configMap
+        .map { map -> AppUpdatePolicy.fromJson(map[AppUpdatePolicy.CONFIG_KEY]) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUpdatePolicy())
+
     val dailyTasks: StateFlow<List<CloudDailyTask>> = repo.observeDailyTasks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val dailyProgramPosts: StateFlow<List<CloudDailyProgramPost>> = repo.observeDailyProgramPosts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val globalQuizzes: StateFlow<List<com.example.data.cloud.CloudGlobalQuizItem>> = dailyProgramPosts
+        .map { com.example.data.cloud.CloudQuizCodec.extractGlobalQuizzes(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val announcements: StateFlow<List<CloudAnnouncement>> = repo.observeAnnouncements()
@@ -245,9 +254,44 @@ class CloudSyncViewModel(
         }
     }
 
+    private var lastSyncedXp: Int? = null
+    private var lastSyncedStreak: Int? = null
+    private var lastXpSyncAttemptMs: Long = 0L
+
+    fun hasRecentXpSync(windowMs: Long = 4000L): Boolean =
+        System.currentTimeMillis() - lastXpSyncAttemptMs < windowMs
+
+    fun lastKnownSyncedXp(): Int? = lastSyncedXp
+
+    fun markXpHydrated(xp: Int, streakDays: Int) {
+        lastSyncedXp = xp.coerceAtLeast(0)
+        lastSyncedStreak = streakDays.coerceAtLeast(0)
+    }
+
+    fun syncTotalXp(xp: Int, streakDays: Int, force: Boolean = false) {
+        val profile = userProfile.value ?: return
+        if (!profile.profileCompleted) return
+        val safeXp = xp.coerceAtLeast(0)
+        val safeStreak = streakDays.coerceAtLeast(0)
+        if (!force && lastSyncedXp == safeXp && lastSyncedStreak == safeStreak) return
+        lastSyncedXp = safeXp
+        lastSyncedStreak = safeStreak
+        lastXpSyncAttemptMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            val res = repo.syncUserXpToCloud(uid, safeXp, safeStreak)
+            if (res.isFailure) {
+                lastSyncedXp = null
+                lastSyncedStreak = null
+            }
+        }
+    }
+
     fun syncPrayerCheck(prayerKey: String, prayed: Boolean, xp: Int, streakDays: Int) {
         val profile = userProfile.value ?: return
         if (!profile.profileCompleted) return
+        lastSyncedXp = xp.coerceAtLeast(0)
+        lastSyncedStreak = streakDays.coerceAtLeast(0)
+        lastXpSyncAttemptMs = System.currentTimeMillis()
         viewModelScope.launch {
             repo.syncPrayerStatusToDirectory(
                 uid = uid,
@@ -265,6 +309,7 @@ class CloudSyncViewModel(
         prayer: PrayerOptionItem,
         customMessage: String,
         prayerHasArrived: Boolean = true,
+        onXpAwarded: (Int) -> Unit = {},
         onSuccess: () -> Unit = {}
     ) {
         val myName = myPublicLabel()
@@ -304,7 +349,8 @@ class CloudSyncViewModel(
             _isSaving.value = false
             res.onSuccess {
                 _reminderCooldownMap.value = _reminderCooldownMap.value + (receiver.userId to System.currentTimeMillis())
-                _feedbackMessage.value = "تم إرسال تذكير صلاة ${prayer.labelAr} إلى $receiverLabel 🤍"
+                onXpAwarded(5)
+                _feedbackMessage.value = "تم إرسال تذكير صلاة ${prayer.labelAr} إلى $receiverLabel (+5 نقاط) 🤍"
                 onSuccess()
                 delay(3100L)
                 _reminderCooldownMap.value = _reminderCooldownMap.value - receiver.userId
@@ -338,13 +384,32 @@ class CloudSyncViewModel(
 
     // --- Shared 30-Juz Owner-Locked Auto-Rolling Khatmah ---
 
+    fun reserveKhatmahJuzOnly(juzNumber: Int) {
+        val round = khatmahMeta.value.roundNumber
+        val myName = myPublicLabel()
+        viewModelScope.launch {
+            val res = repo.reserveJuz(round, juzNumber, uid, myName)
+            res.onSuccess {
+                com.example.notifications.ReminderNotifier.scheduleHourlyKhatmahReminder(
+                    appContext,
+                    round,
+                    juzNumber
+                )
+                _feedbackMessage.value = "تم حجز الجزء $juzNumber باسمك ✓ هنفكّرك كل ساعة بإن عليك ورد لازم تقرأه 📖"
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
     fun onTapKhatmahJuz(
         juzNumber: Int,
-        onOpenQuranAtJuz: (surahNumber: Int, ayahNumber: Int) -> Unit
+        onOpenFullJuzReader: (roundNumber: Int, juzNumber: Int, startPage: Int, endPage: Int) -> Unit
     ) {
         val round = khatmahMeta.value.roundNumber
         val existing = khatmahJuzMap.value[juzNumber]
         val myName = myPublicLabel()
+        val pageRange = CloudConstants.JUZ_PAGE_RANGES[juzNumber] ?: (1 to 21)
 
         when {
             existing == null || existing.status == "available" -> {
@@ -352,9 +417,13 @@ class CloudSyncViewModel(
                     val res = repo.reserveJuz(round, juzNumber, uid, myName)
                     res.onSuccess {
                         _activeKhatmahReading.value = round to juzNumber
-                        val target = CloudConstants.JUZ_START_MAP[juzNumber] ?: (1 to 1)
-                        _feedbackMessage.value = "تم حجز الجزء $juzNumber باسمك! جاري فتح المصحف..."
-                        onOpenQuranAtJuz(target.first, target.second)
+                        com.example.notifications.ReminderNotifier.scheduleHourlyKhatmahReminder(
+                            appContext,
+                            round,
+                            juzNumber
+                        )
+                        _feedbackMessage.value = "تم حجز الجزء $juzNumber باسمك! جاري فتح الجزء كامل (صفحة ${pageRange.first} – ${pageRange.second})..."
+                        onOpenFullJuzReader(round, juzNumber, pageRange.first, pageRange.second)
                     }.onFailure { e ->
                         _feedbackMessage.value = friendlyCloudErrorAr(e)
                     }
@@ -362,8 +431,7 @@ class CloudSyncViewModel(
             }
             existing.status == "reserved" && existing.ownerUid == uid -> {
                 _activeKhatmahReading.value = round to juzNumber
-                val target = CloudConstants.JUZ_START_MAP[juzNumber] ?: (1 to 1)
-                onOpenQuranAtJuz(target.first, target.second)
+                onOpenFullJuzReader(round, juzNumber, pageRange.first, pageRange.second)
             }
             existing.status == "reserved" -> {
                 _feedbackMessage.value = "الجزء $juzNumber محجوز لـ ${existing.ownerName} ولا يمكن لأحد التعديل عليه"
@@ -374,7 +442,12 @@ class CloudSyncViewModel(
         }
     }
 
-    fun completeActiveKhatmahJuz(roundNumber: Int, juzNumber: Int, onDone: () -> Unit = {}) {
+    fun completeActiveKhatmahJuz(
+        roundNumber: Int,
+        juzNumber: Int,
+        onXpAwarded: (Int) -> Unit = {},
+        onDone: () -> Unit = {}
+    ) {
         viewModelScope.launch {
             _isSaving.value = true
             val res = repo.completeJuzAndAutoRollover(roundNumber, juzNumber, uid)
@@ -383,10 +456,15 @@ class CloudSyncViewModel(
                 if (_activeKhatmahReading.value == (roundNumber to juzNumber)) {
                     _activeKhatmahReading.value = null
                 }
+                val savedRem = com.example.notifications.ReminderNotifier.getReservedKhatmahJuz(appContext)
+                if (savedRem == null || (savedRem.first == roundNumber && savedRem.second == juzNumber)) {
+                    com.example.notifications.ReminderNotifier.cancelHourlyKhatmahReminder(appContext)
+                }
+                onXpAwarded(40)
                 _feedbackMessage.value = if (rolledOver) {
-                    "ما شاء الله تبارك الله! اكتملت الختمة الـ ٣٠ جزء بالكامل 🎉 وبدأت ختمة جماعية جديدة تلقائياً!"
+                    "ما شاء الله تبارك الله! اكتملت الختمة الـ ٣٠ جزء بالكامل 🎉 (+٤٠ نقطة) وبدأت ختمة جماعية جديدة تلقائياً!"
                 } else {
-                    "تقبل الله! تم إتمام الجزء $juzNumber وشطبه من الختمة نهائياً ✓"
+                    "تقبل الله! تم إتمام الجزء $juzNumber وشطبه من الختمة نهائياً (+٤٠ نقطة) ✓"
                 }
                 onDone()
             }.onFailure { e ->
@@ -406,6 +484,25 @@ class CloudSyncViewModel(
             val res = repo.saveAppConfig(key, title, value, category, uid)
             _feedbackMessage.value = if (res.isSuccess) {
                 "تم نشر التعديل لكل المستخدمين في العالم فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminSaveUpdatePolicy(policy: AppUpdatePolicy) {
+        viewModelScope.launch {
+            val res = repo.saveAppConfig(
+                configKey = AppUpdatePolicy.CONFIG_KEY,
+                title = AppUpdatePolicy.CONFIG_TITLE,
+                value = policy.toJsonString(),
+                category = AppUpdatePolicy.CONFIG_CATEGORY,
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                if (policy.enabled) {
+                    "تم تفعيل رسالة التحديث لكل المستخدمين فوراً ✓"
+                } else {
+                    "تم إيقاف رسالة التحديث بنجاح ✓"
+                }
             } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }
@@ -459,7 +556,8 @@ class CloudSyncViewModel(
         body: String,
         subtitle: String,
         optionsJson: String,
-        correctIndex: Int
+        correctIndex: Int,
+        answerText: String = ""
     ) {
         viewModelScope.launch {
             val res = repo.saveDailyProgramPost(
@@ -470,6 +568,7 @@ class CloudSyncViewModel(
                     subtitle = subtitle,
                     optionsJson = optionsJson,
                     correctOptionIndex = correctIndex,
+                    answerText = answerText,
                     sortOrder = dailyProgramPosts.value.size + 1
                 ),
                 updatedBy = uid
@@ -484,6 +583,97 @@ class CloudSyncViewModel(
         viewModelScope.launch {
             val res = repo.deleteDailyProgramPost(postId)
             _feedbackMessage.value = if (res.isSuccess) "تم الحذف عالمياً" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminPublishGlobalQuiz(
+        title: String,
+        category: String,
+        rewardXp: Int,
+        seconds: Int,
+        questions: List<com.example.data.local.QuizQuestionEntity>
+    ) {
+        viewModelScope.launch {
+            val quizRes = repo.saveDailyProgramPostWithId(
+                CloudDailyProgramPost(
+                    sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ,
+                    title = title.trim(),
+                    body = "",
+                    subtitle = com.example.data.cloud.CloudQuizCodec.encodeQuizMeta(category, rewardXp, seconds),
+                    optionsJson = "",
+                    correctOptionIndex = -1,
+                    answerText = "",
+                    sortOrder = dailyProgramPosts.value.size + 1
+                ),
+                updatedBy = uid
+            )
+            quizRes.onSuccess { quizDocId ->
+                questions.forEachIndexed { idx, q ->
+                    val opts = listOf(q.optionA, q.optionB, q.optionC, q.optionD).filter { it.isNotBlank() }
+                    repo.saveDailyProgramPost(
+                        CloudDailyProgramPost(
+                            sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
+                            title = q.questionText.take(200),
+                            body = q.questionText,
+                            subtitle = quizDocId,
+                            optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(opts),
+                            correctOptionIndex = q.correctIndex,
+                            answerText = q.explanation.take(1000),
+                            sortOrder = idx + 1
+                        ),
+                        updatedBy = uid
+                    )
+                }
+                _feedbackMessage.value = "تم نشر المسابقة لكل الحسابات في العالم فوراً (${questions.size} سؤال) ✓"
+            }.onFailure { e ->
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
+    fun adminAddGlobalQuizQuestion(
+        quizCloudId: String,
+        questionText: String,
+        options: List<String>,
+        correctIndex: Int,
+        explanation: String
+    ) {
+        viewModelScope.launch {
+            val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+            val res = repo.saveDailyProgramPost(
+                CloudDailyProgramPost(
+                    sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
+                    title = questionText.trim().take(200),
+                    body = questionText.trim(),
+                    subtitle = quizCloudId,
+                    optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(cleanOpts),
+                    correctOptionIndex = correctIndex.coerceIn(0, (cleanOpts.size - 1).coerceAtLeast(0)),
+                    answerText = explanation.trim().take(1000),
+                    sortOrder = dailyProgramPosts.value.size + 1
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم إضافة السؤال للمسابقة لكل الحسابات فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminDeleteGlobalQuiz(quizCloudId: String) {
+        viewModelScope.launch {
+            val childIds = dailyProgramPosts.value
+                .filter { it.sectionKey == com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q && it.subtitle == quizCloudId }
+                .map { it.id }
+            childIds.forEach { repo.deleteDailyProgramPost(it) }
+            val res = repo.deleteDailyProgramPost(quizCloudId)
+            _feedbackMessage.value = if (res.isSuccess) "تم حذف المسابقة لكل الحسابات ✓" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminDeleteGlobalQuizQuestion(questionCloudId: String) {
+        viewModelScope.launch {
+            val res = repo.deleteDailyProgramPost(questionCloudId)
+            _feedbackMessage.value = if (res.isSuccess) "تم حذف السؤال لكل الحسابات ✓" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }
 

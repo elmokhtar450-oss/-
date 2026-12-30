@@ -251,6 +251,42 @@ object CloudConstants {
         30 to (78 to 1)
     )
 
+    /**
+     * Exact standard Madani Mushaf (604-page) start..end page ranges for every Juz (1..30).
+     */
+    val JUZ_PAGE_RANGES: Map<Int, Pair<Int, Int>> = mapOf(
+        1 to (1 to 21),
+        2 to (22 to 41),
+        3 to (42 to 61),
+        4 to (62 to 81),
+        5 to (82 to 101),
+        6 to (102 to 121),
+        7 to (122 to 141),
+        8 to (142 to 161),
+        9 to (162 to 181),
+        10 to (182 to 201),
+        11 to (202 to 221),
+        12 to (222 to 241),
+        13 to (242 to 261),
+        14 to (262 to 281),
+        15 to (282 to 301),
+        16 to (302 to 321),
+        17 to (322 to 341),
+        18 to (342 to 361),
+        19 to (362 to 381),
+        20 to (382 to 401),
+        21 to (402 to 421),
+        22 to (422 to 441),
+        23 to (442 to 461),
+        24 to (462 to 481),
+        25 to (482 to 501),
+        26 to (502 to 521),
+        27 to (522 to 541),
+        28 to (542 to 561),
+        29 to (562 to 581),
+        30 to (582 to 604)
+    )
+
     val COUNTRIES_AND_GOVERNORATES: Map<String, List<String>> = linkedMapOf(
         "مصر" to listOf(
             "القاهرة", "الجيزة", "الإسكندرية", "القليوبية", "الدقهلية", "الشرقية",

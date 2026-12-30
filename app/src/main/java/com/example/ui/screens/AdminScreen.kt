@@ -59,6 +59,8 @@ fun AdminScreen(
     val cloudUsersError by (cloudVm?.adminUsersError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
     val cloudUsersLoading by (cloudVm?.adminUsersLoading?.collectAsState() ?: remember { mutableStateOf(false) })
     val cloudDir by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudGlobalQuizzes by (cloudVm?.globalQuizzes?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudDailyPosts by (cloudVm?.dailyProgramPosts?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
     val currentGoogleEmail = cloudVm?.userEmail.orEmpty()
 
@@ -72,6 +74,7 @@ fun AdminScreen(
         if (isFullAdmin) {
             listOf(
                 0 to "التحليلات",
+                10 to "التحديثات",
                 8 to "الإرسال",
                 5 to "الحسابات",
                 1 to "المهام",
@@ -98,6 +101,7 @@ fun AdminScreen(
     var managingQuiz by remember { mutableStateOf<QuizEntity?>(null) }
     var pendingBanUser by remember { mutableStateOf<CloudUserProfile?>(null) }
     var showPurgeAllDialog by remember { mutableStateOf(false) }
+    var previewUpdatePolicy by remember { mutableStateOf<com.example.data.cloud.AppUpdatePolicy?>(null) }
 
     Scaffold(
         topBar = {
@@ -370,7 +374,8 @@ fun AdminScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            val opts = if (isQuestion) listOf(optA, optB, optC, optD).filter { it.isNotBlank() }.joinToString("|") else ""
+                                            val optsList = if (isQuestion) listOf(optA, optB, optC, optD).filter { it.isNotBlank() } else emptyList()
+                                            val opts = optsList.joinToString("|")
                                             vm.adminAddDailyPost(
                                                 typeKey = selectedType.first,
                                                 title = title,
@@ -381,11 +386,49 @@ fun AdminScreen(
                                                 targetCount = targetStr.toIntOrNull() ?: 33,
                                                 role = selectedRole
                                             )
+                                            if (isLiveCloudAdmin) {
+                                                cloudVm?.adminSaveDailyProgramPost(
+                                                    sectionKey = selectedType.first,
+                                                    title = title,
+                                                    body = content,
+                                                    subtitle = secondary,
+                                                    optionsJson = if (isQuestion) com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(optsList) else "",
+                                                    correctIndex = if (isQuestion) correctIdx else -1,
+                                                    answerText = secondary
+                                                )
+                                            }
                                             title = ""; content = ""; secondary = ""; optA = ""; optB = ""; optC = ""; optD = ""
                                         },
                                         enabled = title.isNotBlank() && content.isNotBlank() && (!isQuestion || (optA.isNotBlank() && optB.isNotBlank())),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) { Text("نشر في التطبيق فوراً") }
+                                    ) { Text(if (isLiveCloudAdmin) "نشر لكل الحسابات فوراً ✓" else "نشر في التطبيق فوراً") }
+                                }
+                            }
+                        }
+                        val cloudOnlyPosts = cloudDailyPosts.filter {
+                            it.sectionKey != com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ &&
+                                it.sectionKey != com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q
+                        }
+                        if (cloudOnlyPosts.isNotEmpty()) {
+                            item(key = "cloud_dposts_hdr") {
+                                SectionHeader(title = "منشورات عالمية لكل الحسابات (${cloudOnlyPosts.size})")
+                            }
+                            items(cloudOnlyPosts, key = { "cdpost_${it.id}" }) { cp ->
+                                val typeLabel = types.firstOrNull { it.first == cp.sectionKey }?.second ?: cp.sectionKey
+                                Surface(shape = RoundedCornerShape(16.dp), color = MosqueEmerald.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            PillTag("عالمي • $typeLabel", containerColor = MosqueEmerald, contentColor = androidx.compose.ui.graphics.Color.White)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(cp.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(cp.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (isLiveCloudAdmin) {
+                                            IconButton(onClick = { cloudVm?.adminDeleteDailyProgramPost(cp.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "حذف عالمياً", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -995,6 +1038,15 @@ fun AdminScreen(
                                                 questions = finalQuestions,
                                                 role = selectedRole
                                             )
+                                            if (isLiveCloudAdmin) {
+                                                cloudVm?.adminPublishGlobalQuiz(
+                                                    title = title,
+                                                    category = category,
+                                                    rewardXp = rewardStr.toIntOrNull() ?: 100,
+                                                    seconds = secondsStr.toIntOrNull() ?: 20,
+                                                    questions = finalQuestions
+                                                )
+                                            }
                                             title = ""; qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
                                             draftQuestions.clear()
                                         },
@@ -1002,7 +1054,46 @@ fun AdminScreen(
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                     ) {
                                         val countPreview = draftQuestions.size + if (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank()) 1 else 0
-                                        Text("نشر المسابقة بالكامل ($countPreview أسئلة)", fontWeight = FontWeight.Bold)
+                                        Text(
+                                            if (isLiveCloudAdmin) "نشر المسابقة لكل الحسابات ($countPreview أسئلة) ✓"
+                                            else "نشر المسابقة بالكامل ($countPreview أسئلة)",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (cloudGlobalQuizzes.isNotEmpty()) {
+                            item(key = "cloud_quizzes_hdr") {
+                                SectionHeader(title = "مسابقات عالمية لكل الحسابات (${cloudGlobalQuizzes.size})")
+                            }
+                            items(cloudGlobalQuizzes, key = { "cquiz_${it.cloudId}" }) { item ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MosqueEmerald.copy(alpha = 0.08f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { managingQuiz = item.quiz }
+                                ) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            PillTag("عالمي ✓", containerColor = MosqueEmerald, contentColor = androidx.compose.ui.graphics.Color.White)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(item.quiz.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text("${item.quiz.categoryLabel} • ${item.questions.size} أسئلة • +${item.quiz.rewardXp} نقطة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { managingQuiz = item.quiz },
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("الأسئلة (${item.questions.size})")
+                                        }
+                                        if (isLiveCloudAdmin) {
+                                            IconButton(onClick = { cloudVm?.adminDeleteGlobalQuiz(item.cloudId) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "حذف المسابقة عالمياً", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1142,6 +1233,15 @@ fun AdminScreen(
                     }
                 }
 
+                // Forced App Updates & Store Links Manager
+                10 -> {
+                    AdminUpdatePanel(
+                        cloudVm = cloudVm,
+                        isLiveCloudAdmin = isLiveCloudAdmin,
+                        onPreview = { draft -> previewUpdatePolicy = draft }
+                    )
+                }
+
                 // Audit Log
                 else -> {
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1168,6 +1268,24 @@ fun AdminScreen(
                 }
             }
             }
+        }
+    }
+
+    // Live preview of the Force Update screen inside Admin Panel
+    previewUpdatePolicy?.let { draft ->
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { previewUpdatePolicy = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            com.example.ui.components.ForceUpdateGate(
+                policy = draft,
+                installedVersionName = com.example.BuildConfig.VERSION_NAME,
+                installedVersionCode = com.example.BuildConfig.VERSION_CODE,
+                isAdmin = true,
+                onOpenUrlFailed = { vm.showToast("تأكد من كتابة رابط متجر صحيح يبدأ بـ https://") },
+                onDismissOptional = { previewUpdatePolicy = null },
+                onAdminBypass = { previewUpdatePolicy = null }
+            )
         }
     }
 
@@ -1248,9 +1366,14 @@ fun AdminScreen(
         )
     }
 
-    // Manage Existing Quiz Questions Dialog (view / add / delete)
+    // Manage Existing Quiz Questions Dialog (view / add / delete) — supports BOTH cloud global quizzes and local quizzes
     managingQuiz?.let { quiz ->
-        val quizQuestions = allQuestions.filter { it.quizId == quiz.id }
+        val matchedCloudQuiz = cloudGlobalQuizzes.firstOrNull { it.quiz.id == quiz.id }
+        val quizQuestions = if (matchedCloudQuiz != null) {
+            matchedCloudQuiz.questions.map { it.second }
+        } else {
+            allQuestions.filter { it.quizId == quiz.id }
+        }
         var newQ by remember { mutableStateOf("") }
         var o1 by remember { mutableStateOf("") }
         var o2 by remember { mutableStateOf("") }
@@ -1274,7 +1397,16 @@ fun AdminScreen(
                                     Text(qq.questionText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                                     Text("الصحيح: خيار ${qq.correctIndex + 1}", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
                                 }
-                                IconButton(onClick = { vm.adminDeleteQuizQuestion(qq.id, selectedRole) }) {
+                                IconButton(onClick = {
+                                    if (matchedCloudQuiz != null) {
+                                        val qCloudId = matchedCloudQuiz.questions.firstOrNull { it.second.id == qq.id }?.first
+                                        if (qCloudId != null && isLiveCloudAdmin) {
+                                            cloudVm?.adminDeleteGlobalQuizQuestion(qCloudId)
+                                        }
+                                    } else {
+                                        vm.adminDeleteQuizQuestion(qq.id, selectedRole)
+                                    }
+                                }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف السؤال", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -1297,13 +1429,23 @@ fun AdminScreen(
                             }
                             Button(
                                 onClick = {
-                                    vm.adminAddQuestionToQuiz(quiz.id, newQ, listOf(o1, o2, o3, o4), ans, exp, selectedRole)
+                                    if (matchedCloudQuiz != null && isLiveCloudAdmin) {
+                                        cloudVm?.adminAddGlobalQuizQuestion(
+                                            quizCloudId = matchedCloudQuiz.cloudId,
+                                            questionText = newQ,
+                                            options = listOf(o1, o2, o3, o4),
+                                            correctIndex = ans,
+                                            explanation = exp
+                                        )
+                                    } else {
+                                        vm.adminAddQuestionToQuiz(quiz.id, newQ, listOf(o1, o2, o3, o4), ans, exp, selectedRole)
+                                    }
                                     newQ = ""; o1 = ""; o2 = ""; o3 = ""; o4 = ""; exp = ""; ans = 0
                                 },
                                 enabled = newQ.isNotBlank() && o1.isNotBlank() && o2.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
-                                Text("إضافة السؤال الآن")
+                                Text(if (matchedCloudQuiz != null) "إضافة السؤال لكل الحسابات" else "إضافة السؤال الآن")
                             }
                         }
                     }

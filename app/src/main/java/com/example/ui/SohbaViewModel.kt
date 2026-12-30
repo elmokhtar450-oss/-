@@ -43,7 +43,12 @@ sealed class SubScreen {
     data object PrayerReminders : SubScreen()
     data object Admin : SubScreen()
     data class QuizPlay(val quiz: QuizEntity, val questions: List<QuizQuestionEntity>) : SubScreen()
-    data class WirdReader(val startPage: Int, val endPage: Int) : SubScreen()
+    data class WirdReader(
+        val startPage: Int,
+        val endPage: Int,
+        val khatmahRound: Int? = null,
+        val khatmahJuz: Int? = null
+    ) : SubScreen()
 }
 
 class SohbaViewModel(application: Application) : AndroidViewModel(application) {
@@ -413,65 +418,66 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!p.prayerNotificationsEnabled || !p.isPrayerReminderEnabled(prayer.key)) {
                 ReminderNotifier.cancelAlarm(app, 6000 + idx)
-                ReminderNotifier.cancelAlarm(app, 6200 + idx)
-                if (prayer == PrayerType.FAJR) {
-                    ReminderNotifier.cancelAlarm(app, 6300)
-                }
-                return@forEachIndexed
-            }
-            val targetCal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, prayerMin / 60)
-                set(Calendar.MINUTE, prayerMin % 60)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                if (prayerMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
-            }
-            ReminderNotifier.scheduleExactAdhanAlarm(
-                context = app,
-                requestCode = 6000 + idx,
-                triggerAtMillis = targetCal.timeInMillis,
-                prayerLabel = prayer.labelAr,
-                prayerTimeText = PrayerTimesCalculator.formatMinutes12h(prayerMin),
-                muadhinName = muadhin.nameAr,
-                adhanUrl = muadhin.sampleUrl,
-                fallbackUrl = fallback,
-                muadhinId = muadhin.id
-            )
-
-            // Post-prayer adhkar reminder (+10 min after each enabled prayer)
-            if (p.adhkarRemindersEnabled) {
-                val postPrayerMin = (prayerMin + 10) % 1440
-                val postPrayerCal = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, postPrayerMin / 60)
-                    set(Calendar.MINUTE, postPrayerMin % 60)
+                ReminderNotifier.cancelAlarm(app, 1100 + idx)
+            } else {
+                val targetCal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, prayerMin / 60)
+                    set(Calendar.MINUTE, prayerMin % 60)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
-                    if (postPrayerMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
+                    if (prayerMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
                 }
-                ReminderNotifier.schedulePrayerReminder(
+                ReminderNotifier.scheduleExactAdhanAlarm(
+                    context = app,
+                    requestCode = 6000 + idx,
+                    triggerAtMillis = targetCal.timeInMillis,
+                    prayerLabel = prayer.labelAr,
+                    prayerTimeText = PrayerTimesCalculator.formatMinutes12h(prayerMin),
+                    muadhinName = muadhin.nameAr,
+                    adhanUrl = muadhin.sampleUrl,
+                    fallbackUrl = fallback,
+                    muadhinId = muadhin.id
+                )
+
+                // Pre-prayer reminder (e.g. 10 minutes before Adhan)
+                if (p.preAdhanMinutes > 0) {
+                    ReminderNotifier.schedulePrePrayerAlarm(
+                        context = app,
+                        requestCode = 1100 + idx,
+                        prayerLabel = prayer.labelAr,
+                        prayerMinOfDay = prayerMin,
+                        preMinutes = p.preAdhanMinutes
+                    )
+                } else {
+                    ReminderNotifier.cancelAlarm(app, 1100 + idx)
+                }
+            }
+
+            // Daily self-rescheduling Adhkar reminders (independent of Adhan mute toggle!)
+            if (p.adhkarRemindersEnabled) {
+                ReminderNotifier.scheduleDailyClockAlarm(
                     context = app,
                     requestCode = 6200 + idx,
-                    triggerAtMillis = postPrayerCal.timeInMillis,
+                    targetMinOfDay = (prayerMin + 10) % 1440,
                     title = "أذكار بعد صلاة ${prayer.labelAr} 🤍",
                     body = "أستغفر الله (٣ مرات) • اللهم أنت السلام ومنك السلام • سبحان الله (٣٣) والحمد لله (٣٣) والله أكبر (٣٣)"
                 )
-
-                // Post-Fajr Morning Adhkar reminder (+20 min after Fajr)
                 if (prayer == PrayerType.FAJR) {
-                    val morningMin = (prayerMin + 20) % 1440
-                    val morningCal = Calendar.getInstance().apply {
-                        set(Calendar.HOUR_OF_DAY, morningMin / 60)
-                        set(Calendar.MINUTE, morningMin % 60)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                        if (morningMin <= nowMin) add(Calendar.DAY_OF_YEAR, 1)
-                    }
-                    ReminderNotifier.schedulePrayerReminder(
+                    ReminderNotifier.scheduleDailyClockAlarm(
                         context = app,
                         requestCode = 6300,
-                        triggerAtMillis = morningCal.timeInMillis,
+                        targetMinOfDay = (prayerMin + 20) % 1440,
                         title = "أذكار الصباح بعد صلاة الفجر 🌅",
                         body = "أصبحنا وأصبح الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له — افتح أذكار الصباح الآن"
+                    )
+                }
+                if (prayer == PrayerType.ASR) {
+                    ReminderNotifier.scheduleDailyClockAlarm(
+                        context = app,
+                        requestCode = 6301,
+                        targetMinOfDay = (prayerMin + 20) % 1440,
+                        title = "أذكار المساء 🌇",
+                        body = "أمسينا وأمسى الملك لله، والحمد لله، لا إله إلا الله وحده لا شريك له — حصّن ليلتك بأذكار المساء 🤍"
                     )
                 }
             } else {
@@ -479,10 +485,13 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 if (prayer == PrayerType.FAJR) {
                     ReminderNotifier.cancelAlarm(app, 6300)
                 }
+                if (prayer == PrayerType.ASR) {
+                    ReminderNotifier.cancelAlarm(app, 6301)
+                }
             }
         }
         if (p.halfHourDhikrEnabled) {
-            ReminderNotifier.scheduleHalfHourDhikr(app, 0)
+            ReminderNotifier.scheduleHalfHourDhikr(app)
         } else {
             ReminderNotifier.cancelHalfHourDhikr(app)
         }
@@ -496,9 +505,10 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     fun setPrayerReminderEnabled(prayerKey: String, enabled: Boolean) {
         viewModelScope.launch {
             repo.prefs.setPrayerReminderEnabled(prayerKey, enabled)
+            scheduleAllExactAdhanAlarms()
             val label = PrayerType.entries.firstOrNull { it.key == prayerKey }?.labelAr ?: "الصلاة"
             _toastMessage.value = if (enabled) {
-                "تم تفعيل تذكير صلاة $label ✓"
+                "تم تفعيل تذكير صلاة $label (الأذان وقبله بـ ${prefs.value.preAdhanMinutes} د) ✓"
             } else {
                 "تم تعطيل تذكير صلاة $label"
             }
@@ -636,6 +646,17 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         _subScreen.value = SubScreen.WirdReader(safeStart, safeEnd)
     }
 
+    fun openKhatmahJuzReader(roundNumber: Int, juzNumber: Int, startPage: Int, endPage: Int) {
+        val safeStart = startPage.coerceIn(1, 604)
+        val safeEnd = endPage.coerceIn(safeStart, 604)
+        _subScreen.value = SubScreen.WirdReader(
+            startPage = safeStart,
+            endPage = safeEnd,
+            khatmahRound = roundNumber,
+            khatmahJuz = juzNumber
+        )
+    }
+
     fun openCustomWird() {
         val p = prefs.value
         val startPage = p.wirdStartPage.coerceIn(1, 604)
@@ -698,16 +719,85 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         com.example.util.ShareHelper.shareApp(context, whatsappUrl())
     }
 
-    fun syncCloudAccountProfile(uid: String, profile: com.example.data.cloud.CloudUserProfile) {
+    private var lastHydratedXpUid: String? = null
+    private val answeredPrefs by lazy {
+        app.getSharedPreferences("sohba_answered_questions", Context.MODE_PRIVATE)
+    }
+
+    fun awardBonusXp(delta: Int, toastMessage: String? = null) {
+        if (delta == 0) return
         viewModelScope.launch {
+            repo.prefs.addXp(delta)
+            if (!toastMessage.isNullOrBlank()) {
+                _toastMessage.value = toastMessage
+            }
+        }
+    }
+
+    fun isQuestionRewarded(key: String): Boolean {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        return answeredPrefs.getBoolean("${uid}_$key", false)
+    }
+
+    fun recordQuestionAnswerXp(
+        key: String,
+        selectedIndex: Int,
+        correctIndex: Int,
+        xpReward: Int = 15,
+        correctToast: String = "أحسنت! إجابة صحيحة (+$xpReward نقطة) 🤍",
+        wrongToast: String = "حاول في السؤال القادم — راجع الشرح لتثبيت المعلومة"
+    ) {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        val prefKey = "${uid}_$key"
+        val alreadyRewarded = answeredPrefs.getBoolean(prefKey, false)
+        if (selectedIndex == correctIndex) {
+            if (!alreadyRewarded) {
+                answeredPrefs.edit().putBoolean(prefKey, true).apply()
+                viewModelScope.launch {
+                    repo.prefs.addXp(xpReward)
+                    audio.playGentleChime()
+                }
+                _toastMessage.value = correctToast
+            } else {
+                _toastMessage.value = "أحسنت! إجابة صحيحة ✓"
+            }
+        } else {
+            _toastMessage.value = wrongToast
+        }
+    }
+
+    private fun awardQuranListenXpIfFirstToday(surahNumber: Int) {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        val today = repo.todayKey()
+        val key = "${uid}_quran_listen_${today}_$surahNumber"
+        if (!answeredPrefs.getBoolean(key, false)) {
+            answeredPrefs.edit().putBoolean(key, true).apply()
+            viewModelScope.launch {
+                repo.prefs.addXp(5)
+            }
+        }
+    }
+
+    fun syncCloudAccountProfile(
+        uid: String,
+        profile: com.example.data.cloud.CloudUserProfile,
+        allowXpOverwrite: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val targetXp = if (allowXpOverwrite || lastHydratedXpUid != uid) {
+                lastHydratedXpUid = uid
+                profile.xp
+            } else {
+                prefs.value.totalXp
+            }
             repo.prefs.syncAccountProfile(
                 uid = uid,
                 name = profile.displayName,
                 phonePrefix4 = CloudConstants.extractFirstFourDigits(profile.fullPhone),
                 gender = profile.gender,
                 avatarIndex = prefs.value.avatarIndex,
-                xp = profile.xp,
-                streakDays = profile.streakDays
+                xp = targetXp,
+                streakDays = maxOf(prefs.value.streakDays, profile.streakDays)
             )
         }
     }
@@ -720,8 +810,22 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             val actualPrefs = repo.prefs.state.first()
             if (actualPrefs.activeUid != uid) {
                 _syncedLocalUid.value = null
+                lastHydratedXpUid = null
                 repo.clearAllPrayerLogs()
                 repo.prefs.clearForNewAccount(uid)
+                val cloudProfile = runCatching { cloudRepo.fetchUserProfileOnce(uid) }.getOrNull()
+                if (cloudProfile != null && cloudProfile.profileCompleted) {
+                    repo.prefs.syncAccountProfile(
+                        uid = uid,
+                        name = cloudProfile.displayName,
+                        phonePrefix4 = CloudConstants.extractFirstFourDigits(cloudProfile.fullPhone),
+                        gender = cloudProfile.gender,
+                        avatarIndex = 0,
+                        xp = cloudProfile.xp,
+                        streakDays = cloudProfile.streakDays
+                    )
+                    lastHydratedXpUid = uid
+                }
                 val prayedToday = runCatching {
                     cloudRepo.fetchTodayPrayedKeysForUser(uid, repo.todayKey())
                 }.getOrDefault(emptyList())
@@ -1019,6 +1123,14 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startCloudQuiz(quiz: QuizEntity, questions: List<QuizQuestionEntity>) {
+        if (questions.isEmpty()) {
+            _toastMessage.value = "لا توجد أسئلة في هذه المسابقة حالياً"
+        } else {
+            _subScreen.value = SubScreen.QuizPlay(quiz, questions)
+        }
+    }
+
     fun finishQuiz(quiz: QuizEntity, score: Int, total: Int, onEarned: (Int) -> Unit) {
         viewModelScope.launch {
             val earned = repo.saveQuizAttempt(quiz, score, total)
@@ -1051,6 +1163,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             title = "سورة ${surah.nameAr} • ${reciter.nameAr}",
             fallbackUrl = fallback
         )
+        awardQuranListenXpIfFirstToday(surah.number)
     }
 
     fun speakDhikr(text: String) {
@@ -1101,25 +1214,8 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scheduleAllPrePrayerReminders() {
-        val sched = schedule.value
         val preMin = prefs.value.preAdhanMinutes
-        val nowCal = Calendar.getInstance()
-        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
-        var scheduledCount = 0
-        PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, p ->
-            val targetMin = sched.timesMinutes[p] ?: return@forEachIndexed
-            val deltaMin = (targetMin - preMin) - nowMin
-            val delayMin = if (deltaMin > 0) deltaMin.toLong() else (deltaMin + 1440).toLong()
-            val triggerMs = System.currentTimeMillis() + delayMin * 60_000L
-            ReminderNotifier.schedulePrayerReminder(
-                app,
-                1100 + idx,
-                triggerMs,
-                "تذكير قبل صلاة ${p.labelAr}",
-                "متبقي $preMin دقائق على أذان ${p.labelAr} — توضأ واستعد للصلاة 🤍"
-            )
-            scheduledCount++
-        }
+        val scheduledCount = PrayerType.entries.count { it.isTrackable && prefs.value.isPrayerReminderEnabled(it.key) }
         scheduleAllExactAdhanAlarms()
         ReminderNotifier.showNotification(
             app,
@@ -1132,59 +1228,33 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scheduleMonThuFastingReminder() {
-        val cal = Calendar.getInstance()
-        val dow = cal.get(Calendar.DAY_OF_WEEK)
-        // Monday = 2, Thursday = 5
-        val daysToMon = (Calendar.MONDAY - dow + 7) % 7
-        val daysToThu = (Calendar.THURSDAY - dow + 7) % 7
-        val nextOffset = listOf(daysToMon, daysToThu).filter { it > 0 }.minOrNull() ?: 3
-        val targetCal = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, nextOffset)
-            set(Calendar.HOUR_OF_DAY, 20)
-            set(Calendar.MINUTE, 30)
-            set(Calendar.SECOND, 0)
-        }
-        val dayName = if (targetCal.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) "الإثنين" else "الخميس"
-        ReminderNotifier.schedulePrayerReminder(
-            app,
-            1301,
-            targetCal.timeInMillis,
-            "تذكير صيام يوم $dayName 🌙",
-            "غداً يوم $dayName سنة مباركة! لا تنسَ نية الصيام ووجبة السحور 🤍"
-        )
+        ReminderNotifier.scheduleBothFastingReminders(app)
         ReminderNotifier.showNotification(
             app,
             ReminderNotifier.CHANNEL_SOHBA,
             1302,
             "تم تفعيل تذكير صيام الإثنين والخميس",
-            "التذكير القادم ليلة $dayName الساعة ٨:٣٠ مساءً إن شاء الله"
+            "سيصلك تذكير كل ليلة أحد وأربعاء الساعة ٨:٣٠ مساءً إن شاء الله 🌙"
         )
-        _toastMessage.value = "تم جدولة تذكير صيام الإثنين والخميس"
+        _toastMessage.value = "تم تفعيل تذكير صيام الإثنين والخميس (ليلة الأحد والأربعاء ٨:٣٠ م)"
     }
 
     fun scheduleFridaySalawatReminder() {
-        val cal = Calendar.getInstance()
-        val dow = cal.get(Calendar.DAY_OF_WEEK)
-        val daysToFri = ((Calendar.FRIDAY - dow + 7) % 7).let { if (it == 0) 7 else it }
-        val targetCal = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, daysToFri)
-            set(Calendar.HOUR_OF_DAY, 9)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-        }
-        ReminderNotifier.schedulePrayerReminder(
-            app,
-            1305,
-            targetCal.timeInMillis,
-            "جمعة مباركة 🌿 أكثروا من الصلاة على النبي ﷺ",
-            "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • لا تنسَ سورة الكهف والدعاء في ساعة الإجابة"
+        ReminderNotifier.scheduleSingleWeeklyReminder(
+            context = app,
+            requestCode = 1305,
+            dayOfWeek = Calendar.FRIDAY,
+            hour = 9,
+            minute = 0,
+            title = "جمعة مباركة 🌿 أكثروا من الصلاة على النبي ﷺ",
+            body = "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • لا تنسَ سورة الكهف والدعاء في ساعة الإجابة"
         )
         ReminderNotifier.showNotification(
             app,
             ReminderNotifier.CHANNEL_SOHBA,
             1306,
             "تم تفعيل تذكير يوم الجمعة",
-            "سنذكّرك بالإكثار من الصلاة على النبي ﷺ وسورة الكهف كل جمعة"
+            "سنذكّرك كل جمعة الساعة ٩:٠٠ صباحاً بالإكثار من الصلاة على النبي ﷺ وسورة الكهف"
         )
         _toastMessage.value = "تم جدولة تذكير الصلاة على النبي يوم الجمعة"
     }
@@ -1260,6 +1330,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         val url = "${reciter.serverBaseUrl}002.mp3"
         val fallback = reciter.fallbackUrlProvider?.invoke(2)
         audio.playStream("quran_${reciter.id}_002", url, "سورة البقرة • ${reciter.nameAr}", fallback)
+        awardQuranListenXpIfFirstToday(2)
     }
 
     fun incrementFridaySalawat() {
@@ -1426,7 +1497,11 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     fun setHideFromLeaderboard(hidden: Boolean) = viewModelScope.launch { repo.prefs.setHideFromLeaderboard(hidden) }
     fun setCity(cityId: String) = viewModelScope.launch { repo.prefs.setCity(cityId) }
     fun setCalculationMethod(key: String) = viewModelScope.launch { repo.prefs.setCalculationMethod(key) }
-    fun setPreAdhanMinutes(min: Int) = viewModelScope.launch { repo.prefs.setPreAdhanMinutes(min) }
+    fun setPreAdhanMinutes(min: Int) = viewModelScope.launch {
+        repo.prefs.setPreAdhanMinutes(min)
+        scheduleAllExactAdhanAlarms()
+        _toastMessage.value = "تم تحديث التذكير إلى قبل الأذان بـ $min دقائق ✓"
+    }
     fun setMuadhin(id: String) = viewModelScope.launch {
         val muadhin = AdhanAudioResolver.muadhinFor(id)
         repo.prefs.setMuadhin(muadhin.id)
@@ -1641,7 +1716,10 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        audio.release()
+        // Keep app-scoped AudioHelper alive when a Quran recitation is streaming in background
+        if (audio.state.value.activeKey?.startsWith("quran_") != true) {
+            audio.stop()
+        }
     }
 }
 
