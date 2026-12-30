@@ -47,25 +47,37 @@ data class AppUpdatePolicy(
     fun isUpdateRequired(installedVersionCode: Int, installedVersionName: String): Boolean {
         if (!enabled) return false
         if (latestVersionCode > 0 && latestVersionCode > installedVersionCode) return true
-        if (latestVersionName.isNotBlank() && compareSemVer(latestVersionName, installedVersionName) > 0) {
+        val normRemote = normalizeDigits(latestVersionName)
+        if (normRemote.isNotBlank() && compareSemVer(normRemote, installedVersionName) > 0) {
             return true
         }
         return false
     }
 
-    fun toJsonString(): String = JSONObject().apply {
-        put("enabled", enabled)
-        put("forceUpdate", forceUpdate)
-        put("latestVersionCode", latestVersionCode.coerceAtLeast(0))
-        put("latestVersionName", latestVersionName.trim().take(32))
-        put("title", title.trim().ifBlank { DEFAULT_TITLE }.take(120))
-        put("message", message.trim().ifBlank { DEFAULT_MESSAGE }.take(600))
-        put("primaryStoreUrl", normalizeUrl(primaryStoreUrl).take(300))
-        put("galaxyStoreUrl", normalizeUrl(galaxyStoreUrl).take(300))
-        put("uptodownUrl", normalizeUrl(uptodownUrl).take(300))
-        put("appGalleryUrl", normalizeUrl(appGalleryUrl).take(300))
-        put("directApkUrl", normalizeUrl(directApkUrl).take(300))
-    }.toString()
+    /**
+     * Serializes compactly and guarantees the resulting JSON never exceeds Firestore's
+     * 2000-character `app_config.value` limit (so it can never be silently truncated).
+     */
+    fun toJsonString(): String {
+        fun build(maxTitle: Int, maxMsg: Int, maxUrl: Int): String = JSONObject().apply {
+            put("enabled", enabled)
+            put("forceUpdate", forceUpdate)
+            put("latestVersionCode", latestVersionCode.coerceAtLeast(0))
+            put("latestVersionName", normalizeDigits(latestVersionName).trim().take(24))
+            put("title", title.trim().ifBlank { DEFAULT_TITLE }.take(maxTitle))
+            put("message", message.trim().ifBlank { DEFAULT_MESSAGE }.take(maxMsg))
+            put("primaryStoreUrl", normalizeUrl(primaryStoreUrl).take(maxUrl))
+            put("galaxyStoreUrl", normalizeUrl(galaxyStoreUrl).take(maxUrl))
+            put("uptodownUrl", normalizeUrl(uptodownUrl).take(maxUrl))
+            put("appGalleryUrl", normalizeUrl(appGalleryUrl).take(maxUrl))
+            put("directApkUrl", normalizeUrl(directApkUrl).take(maxUrl))
+        }.toString()
+
+        val standard = build(maxTitle = 80, maxMsg = 300, maxUrl = 240)
+        if (standard.length <= MAX_JSON_LENGTH) return standard
+        val compact = build(maxTitle = 60, maxMsg = 180, maxUrl = 200)
+        return if (compact.length <= MAX_JSON_LENGTH) compact else build(maxTitle = 50, maxMsg = 120, maxUrl = 160)
+    }
 
     companion object {
         const val CONFIG_KEY = "app_update_policy"
@@ -73,8 +85,40 @@ data class AppUpdatePolicy(
         const val CONFIG_TITLE = "سياسة التحديث الإجباري والمتاجر"
         const val DEFAULT_TITLE = "يوجد تحديث جديد للتطبيق"
         const val DEFAULT_MESSAGE = "يتوفر إصدار جديد من الصحبة الصالحة بمميزات وإصلاحات مهمة. يرجى التحديث الآن للمتابعة — سيتم التثبيت فوق النسخة الحالية بدون مسح بياناتك أو حسابك."
+        private const val MAX_JSON_LENGTH = 1900
 
         private val ALLOWED_SCHEMES = listOf("https://", "http://", "market://", "samsungapps://", "appmarket://")
+        private val INVISIBLE_CHARS = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF\\s]+")
+
+        /** Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic (۰-۹) digits to ASCII 0-9. */
+        fun normalizeDigits(input: String?): String {
+            if (input.isNullOrEmpty()) return ""
+            val sb = StringBuilder(input.length)
+            for (ch in input) {
+                when (ch) {
+                    in '٠'..'٩' -> sb.append('0' + (ch - '٠'))
+                    in '۰'..'۹' -> sb.append('0' + (ch - '۰'))
+                    '٫', '،' -> sb.append('.')
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        /** Suggests the next minor version name (e.g. "1.1" -> "1.2", "2" -> "2.1"). */
+        fun nextSuggestedVersionName(installedVersionName: String): String {
+            val clean = normalizeDigits(installedVersionName).trim().removePrefix("v").removePrefix("V")
+            val parts = clean.split(".").mapNotNull { it.takeWhile { c -> c.isDigit() }.toIntOrNull() }
+            return when {
+                parts.isEmpty() -> "1.2"
+                parts.size == 1 -> "${parts[0]}.1"
+                else -> {
+                    val mutable = parts.toMutableList()
+                    mutable[mutable.lastIndex] = mutable.last() + 1
+                    mutable.joinToString(".")
+                }
+            }
+        }
 
         fun fromJson(raw: String?): AppUpdatePolicy {
             val trimmed = raw?.trim().orEmpty()
@@ -85,7 +129,7 @@ data class AppUpdatePolicy(
                     enabled = obj.optBoolean("enabled", false),
                     forceUpdate = obj.optBoolean("forceUpdate", true),
                     latestVersionCode = obj.optInt("latestVersionCode", 0).coerceAtLeast(0),
-                    latestVersionName = obj.optString("latestVersionName", "").trim(),
+                    latestVersionName = normalizeDigits(obj.optString("latestVersionName", "")).trim(),
                     title = obj.optString("title", DEFAULT_TITLE).trim().ifBlank { DEFAULT_TITLE },
                     message = obj.optString("message", DEFAULT_MESSAGE).trim().ifBlank { DEFAULT_MESSAGE },
                     primaryStoreUrl = normalizeUrl(obj.optString("primaryStoreUrl", "")),
@@ -98,16 +142,16 @@ data class AppUpdatePolicy(
         }
 
         /**
-         * Validates and normalizes store URLs, allowing only safe store/web schemes.
-         * Returns empty string for invalid/unsafe schemes (e.g. javascript:, file:, content:).
+         * Validates and normalizes store URLs, stripping invisible bidi/whitespace chars
+         * commonly added when copying links from WhatsApp/Telegram, and allowing only safe schemes.
          */
         fun normalizeUrl(raw: String?): String {
-            val trimmed = raw?.trim().orEmpty()
+            val trimmed = raw?.replace(INVISIBLE_CHARS, "").orEmpty()
             if (trimmed.isEmpty()) return ""
             val lower = trimmed.lowercase()
             if (ALLOWED_SCHEMES.any { lower.startsWith(it) }) return trimmed
-            // Convenience: allow users pasting bare domains like "sohba.en.uptodown.com/android"
-            return if (!lower.contains("://") && lower.contains(".") && !lower.contains(" ") && !lower.contains(":")) {
+            // Convenience: allow pasting bare domains like "sohba.en.uptodown.com/android"
+            return if (!lower.contains("://") && lower.contains(".") && !lower.contains(":")) {
                 "https://$trimmed"
             } else {
                 ""
@@ -119,9 +163,9 @@ data class AppUpdatePolicy(
          * Returns > 0 if [remote] is newer than [local], 0 if equal, < 0 if older.
          */
         fun compareSemVer(remote: String, local: String): Int {
-            val rParts = remote.trim().removePrefix("v").removePrefix("V").split(".")
+            val rParts = normalizeDigits(remote).trim().removePrefix("v").removePrefix("V").split(".")
                 .map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
-            val lParts = local.trim().removePrefix("v").removePrefix("V").split(".")
+            val lParts = normalizeDigits(local).trim().removePrefix("v").removePrefix("V").split(".")
                 .map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
             val maxLen = maxOf(rParts.size, lParts.size)
             for (i in 0 until maxLen) {

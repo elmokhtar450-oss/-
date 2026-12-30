@@ -33,8 +33,6 @@ class SohbaAlertService : Service() {
     private val registrations = mutableListOf<ListenerRegistration>()
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
     private var activeUid: String? = null
-    private var initialAnnouncementsSkipped = false
-    private var initialWakeupsSkipped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -88,124 +86,225 @@ class SohbaAlertService : Service() {
         val dbId = getString(R.string.firestore_database_id)
         val db = FirebaseFirestore.getInstance(dbId)
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val todayKey = com.example.data.cloud.CloudConstants.todayDateKey()
 
         fun alreadyNotified(key: String): Boolean = prefs.getBoolean(key, false)
         fun markNotified(key: String) {
             prefs.edit().putBoolean(key, true).apply()
         }
 
-        // 1) Cross-device Prayer Reminders — NOTIFICATION ONLY (high-importance heads-up, even when app closed!)
+        fun handleReminderDocs(docs: List<DocumentSnapshot>) {
+            val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
+            for (doc in docs) {
+                val rem = doc.toObject(CloudPrayerReminder::class.java, estimate) ?: continue
+                val remId = rem.id.ifBlank { doc.id }
+                val createdMs = rem.createdAt?.toDate()?.time
+                    ?: if (rem.dateKey == todayKey || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
+                val key = "rem_$remId"
+                if (remId.isNotBlank() && rem.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
+                    markNotified(key)
+                    ReminderNotifier.showNotification(
+                        context = this,
+                        channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
+                        notificationId = 4100 + (remId.hashCode() and 0x7FFF),
+                        title = "تذكير بصلاة ${rem.prayerLabel} • ${rem.senderName}",
+                        body = rem.message.ifBlank { "قوم يلا صلِّ ${rem.prayerLabel} في الصحبة 🤍" }
+                    )
+                }
+            }
+        }
+
+        fun handleWakeupPingDocs(docs: List<DocumentSnapshot>) {
+            val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
+            for (doc in docs) {
+                val ping = doc.toObject(CloudWakeupPing::class.java, estimate) ?: continue
+                val pingId = ping.id.ifBlank { doc.id }
+                val createdMs = ping.createdAt?.toDate()?.time
+                    ?: if (ping.dateKey == todayKey || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
+                val key = "wake_$pingId"
+                if (
+                    pingId.isNotBlank() &&
+                    ping.status == "pending" &&
+                    createdMs >= cutoffMs &&
+                    !alreadyNotified(key) &&
+                    !FajrWakeHelper.isAwakeToday(this) &&
+                    FajrWakeHelper.isFajrWakeWindowActiveNow(this)
+                ) {
+                    markNotified(key)
+                    WakeAlarmService.start(
+                        context = this,
+                        docId = pingId,
+                        senderName = ping.senderName,
+                        message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
+                    )
+                }
+            }
+        }
+
+        fun handleFajrWakeupDocs(docs: List<DocumentSnapshot>) {
+            val cutoffMs = System.currentTimeMillis() - 30L * 60_000L
+            val curToday = com.example.data.cloud.CloudConstants.todayDateKey()
+            for (doc in docs) {
+                val entry = doc.toObject(CloudFajrWakeup::class.java, estimate) ?: continue
+                val entryId = entry.id.ifBlank { doc.id }
+                val rawTime = entry.createdAt?.toDate()?.time
+                val isFresh = if (rawTime != null) {
+                    rawTime >= cutoffMs
+                } else {
+                    entry.dateKey == curToday || doc.metadata.hasPendingWrites()
+                }
+                val key = "fw_$entryId"
+                if (
+                    entryId.isNotBlank() &&
+                    entry.userId != uid &&
+                    entry.status == "waiting" &&
+                    isFresh &&
+                    !alreadyNotified(key)
+                ) {
+                    markNotified(key)
+                    ReminderNotifier.showNotification(
+                        context = this,
+                        channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
+                        notificationId = 6600 + (entryId.hashCode() and 0x7FFF),
+                        title = "${entry.displayName} عايز يصحى للفجر ⏰",
+                        body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» وقت الفجر لتنبيهه 🤍" }
+                    )
+                }
+            }
+        }
+
+        fun handleAnnouncementDocs(docs: List<DocumentSnapshot>) {
+            val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60_000L
+            for (doc in docs) {
+                val ann = doc.toObject(CloudAnnouncement::class.java, estimate) ?: continue
+                val annId = ann.id.ifBlank { doc.id }
+                val rawTime = ann.createdAt?.toDate()?.time
+                val isFresh = if (rawTime != null) {
+                    rawTime >= cutoffMs
+                } else {
+                    doc.metadata.hasPendingWrites()
+                }
+                val key = "ann_$annId"
+                if (
+                    annId.isNotBlank() &&
+                    ann.activeAnnouncement &&
+                    isFresh &&
+                    !alreadyNotified(key)
+                ) {
+                    markNotified(key)
+                    ReminderNotifier.showNotification(
+                        context = this,
+                        channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
+                        notificationId = 7700 + (annId.hashCode() and 0x7FFF),
+                        title = ann.title.ifBlank { "رسالة من إدارة الصحبة الصالحة" },
+                        body = ann.body
+                    )
+                }
+            }
+        }
+
+        // 1) Cross-device Prayer Reminders — composite query with automatic single-field fallback
+        var remFallbackAttached = false
         registrations += db.collection("prayer_reminders")
             .whereEqualTo("receiverUid", uid)
             .whereEqualTo("status", "pending")
             .limit(100)
-            .addSnapshotListener { qs, _ ->
-                if (qs == null) return@addSnapshotListener
-                val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
-                for (doc in qs.documents) {
-                    val rem = doc.toObject(CloudPrayerReminder::class.java, estimate) ?: continue
-                    val createdMs = rem.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                    val key = "rem_${rem.id}"
-                    if (rem.id.isNotBlank() && rem.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
-                        markNotified(key)
-                        ReminderNotifier.showNotification(
-                            context = this,
-                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
-                            notificationId = 4100 + (rem.id.hashCode() and 0x7FFF),
-                            title = "تذكير بصلاة ${rem.prayerLabel} • ${rem.senderName}",
-                            body = rem.message.ifBlank { "قوم يلا صلِّ ${rem.prayerLabel} في الصحبة 🤍" }
-                        )
+            .addSnapshotListener { qs, err ->
+                if (err != null) {
+                    android.util.Log.w(TAG, "prayer_reminders composite listener failed; switching to fallback", err)
+                    if (!remFallbackAttached) {
+                        remFallbackAttached = true
+                        registrations += db.collection("prayer_reminders")
+                            .whereEqualTo("receiverUid", uid)
+                            .limit(150)
+                            .addSnapshotListener { fallbackQs, fbErr ->
+                                if (fbErr != null) {
+                                    android.util.Log.w(TAG, "prayer_reminders fallback listener failed", fbErr)
+                                    return@addSnapshotListener
+                                }
+                                if (fallbackQs != null) handleReminderDocs(fallbackQs.documents)
+                            }
                     }
+                    return@addSnapshotListener
                 }
+                if (qs != null) handleReminderDocs(qs.documents)
             }
 
-        // 2) Urgent "صحّيه!" Wake-Up Alarms — ONLY during Fajr window AND ONCE per Fajr!
+        // 2) Urgent "صحّيه!" Wake-Up Alarms — composite query with automatic single-field fallback
+        var wakeFallbackAttached = false
         registrations += db.collection("wakeup_pings")
             .whereEqualTo("receiverUid", uid)
             .whereEqualTo("status", "pending")
             .limit(100)
-            .addSnapshotListener { qs, _ ->
-                if (qs == null) return@addSnapshotListener
-                val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
-                for (doc in qs.documents) {
-                    val ping = doc.toObject(CloudWakeupPing::class.java, estimate) ?: continue
-                    val createdMs = ping.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-                    val key = "wake_${ping.id}"
-                    if (
-                        ping.id.isNotBlank() &&
-                        ping.status == "pending" &&
-                        createdMs >= cutoffMs &&
-                        !alreadyNotified(key) &&
-                        !FajrWakeHelper.isAwakeToday(this) &&
-                        FajrWakeHelper.isFajrWakeWindowActiveNow(this)
-                    ) {
-                        markNotified(key)
-                        WakeAlarmService.start(
-                            context = this,
-                            docId = ping.id,
-                            senderName = ping.senderName,
-                            message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
-                        )
+            .addSnapshotListener { qs, err ->
+                if (err != null) {
+                    android.util.Log.w(TAG, "wakeup_pings composite listener failed; switching to fallback", err)
+                    if (!wakeFallbackAttached) {
+                        wakeFallbackAttached = true
+                        registrations += db.collection("wakeup_pings")
+                            .whereEqualTo("receiverUid", uid)
+                            .limit(150)
+                            .addSnapshotListener { fallbackQs, fbErr ->
+                                if (fbErr != null) {
+                                    android.util.Log.w(TAG, "wakeup_pings fallback listener failed", fbErr)
+                                    return@addSnapshotListener
+                                }
+                                if (fallbackQs != null) handleWakeupPingDocs(fallbackQs.documents)
+                            }
                     }
+                    return@addSnapshotListener
                 }
+                if (qs != null) handleWakeupPingDocs(qs.documents)
             }
 
-        // 3) Global "مين عايز يصحى" Fajr wake-up requests broadcast (30-min freshness cutoff so offline devices never miss recent requests)
+        // 3) Global "مين عايز يصحى" Fajr wake-up requests ordered by newest first with fallback
+        var fwFallbackAttached = false
         registrations += db.collection("fajr_wakeup")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(80)
-            .addSnapshotListener { qs, _ ->
-                if (qs == null) return@addSnapshotListener
-                val cutoffMs = System.currentTimeMillis() - 30L * 60_000L
-                for (doc in qs.documents) {
-                    val entry = doc.toObject(CloudFajrWakeup::class.java, estimate) ?: continue
-                    val createdMs = entry.createdAt?.toDate()?.time ?: 0L
-                    val key = "fw_${entry.id}"
-                    if (
-                        entry.id.isNotBlank() &&
-                        entry.userId != uid &&
-                        entry.status == "waiting" &&
-                        createdMs >= cutoffMs &&
-                        !alreadyNotified(key)
-                    ) {
-                        markNotified(key)
-                        ReminderNotifier.showNotification(
-                            context = this,
-                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
-                            notificationId = 6600 + (entry.id.hashCode() and 0x7FFF),
-                            title = "${entry.displayName} عايز يصحى للفجر ⏰",
-                            body = entry.message.ifBlank { "ادخل التطبيق واضغط «صحّيه» وقت الفجر لتنبيهه 🤍" }
-                        )
+            .addSnapshotListener { qs, err ->
+                if (err != null) {
+                    android.util.Log.w(TAG, "fajr_wakeup ordered listener failed; switching to fallback", err)
+                    if (!fwFallbackAttached) {
+                        fwFallbackAttached = true
+                        registrations += db.collection("fajr_wakeup")
+                            .limit(200)
+                            .addSnapshotListener { fallbackQs, fbErr ->
+                                if (fbErr != null) {
+                                    android.util.Log.w(TAG, "fajr_wakeup fallback listener failed", fbErr)
+                                    return@addSnapshotListener
+                                }
+                                if (fallbackQs != null) handleFajrWakeupDocs(fallbackQs.documents)
+                            }
                     }
+                    return@addSnapshotListener
                 }
+                if (qs != null) handleFajrWakeupDocs(qs.documents)
             }
 
-        // 4) Admin Global Broadcast Messages (24h freshness cutoff so users who reconnect still receive broadcasts!)
+        // 4) Admin Global Broadcast Messages (24h freshness cutoff) with fallback
+        var annFallbackAttached = false
         registrations += db.collection("announcements")
             .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(20)
-            .addSnapshotListener { qs, _ ->
-                if (qs == null) return@addSnapshotListener
-                val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60_000L
-                for (doc in qs.documents) {
-                    val ann = doc.toObject(CloudAnnouncement::class.java, estimate) ?: continue
-                    val createdMs = ann.createdAt?.toDate()?.time ?: 0L
-                    val key = "ann_${ann.id}"
-                    if (
-                        ann.id.isNotBlank() &&
-                        ann.activeAnnouncement &&
-                        createdMs >= cutoffMs &&
-                        !alreadyNotified(key)
-                    ) {
-                        markNotified(key)
-                        ReminderNotifier.showNotification(
-                            context = this,
-                            channelId = ReminderNotifier.CHANNEL_SOHBA_REMINDER,
-                            notificationId = 7700 + (ann.id.hashCode() and 0x7FFF),
-                            title = ann.title.ifBlank { "رسالة من إدارة الصحبة الصالحة" },
-                            body = ann.body
-                        )
+            .addSnapshotListener { qs, err ->
+                if (err != null) {
+                    android.util.Log.w(TAG, "announcements ordered listener failed; switching to fallback", err)
+                    if (!annFallbackAttached) {
+                        annFallbackAttached = true
+                        registrations += db.collection("announcements")
+                            .limit(50)
+                            .addSnapshotListener { fallbackQs, fbErr ->
+                                if (fbErr != null) {
+                                    android.util.Log.w(TAG, "announcements fallback listener failed", fbErr)
+                                    return@addSnapshotListener
+                                }
+                                if (fallbackQs != null) handleAnnouncementDocs(fallbackQs.documents)
+                            }
                     }
+                    return@addSnapshotListener
                 }
+                if (qs != null) handleAnnouncementDocs(qs.documents)
             }
     }
 
@@ -221,6 +320,7 @@ class SohbaAlertService : Service() {
     }
 
     companion object {
+        private const val TAG = "SohbaAlertService"
         const val ACTION_STOP = "com.example.notifications.ACTION_STOP_BG_ALERTS"
         const val NOTIFICATION_ID = 9401
         private const val PREFS_NAME = "sohba_notified_alerts"

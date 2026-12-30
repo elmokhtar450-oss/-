@@ -329,6 +329,59 @@ class SohbaRepository(
         )
     }
 
+    suspend fun updateQuiz(
+        quiz: QuizEntity,
+        title: String,
+        category: String,
+        rewardXp: Int,
+        seconds: Int,
+        roleLabel: String
+    ) {
+        val updated = quiz.copy(
+            title = title.trim().ifBlank { quiz.title },
+            categoryLabel = category.trim().ifBlank { "مسابقة دينية" },
+            rewardXp = rewardXp.coerceIn(1, 5000),
+            durationSecondsPerQuestion = seconds.coerceIn(5, 300)
+        )
+        dao.updateQuiz(updated)
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = roleLabel,
+                action = "تعديل مسابقة",
+                details = "${updated.title} • ${updated.rewardXp} نقطة • ${updated.durationSecondsPerQuestion} ث"
+            )
+        )
+    }
+
+    suspend fun updateQuizQuestion(
+        question: QuizQuestionEntity,
+        questionText: String,
+        options: List<String>,
+        correctIndex: Int,
+        explanation: String,
+        roleLabel: String
+    ) {
+        val cleanOpts = options.map { it.trim() }
+        val nonEmptyCount = cleanOpts.count { it.isNotEmpty() }.coerceAtLeast(1)
+        val updated = question.copy(
+            questionText = questionText.trim().ifBlank { question.questionText },
+            optionA = cleanOpts.getOrElse(0) { "" },
+            optionB = cleanOpts.getOrElse(1) { "" },
+            optionC = cleanOpts.getOrElse(2) { "" },
+            optionD = cleanOpts.getOrElse(3) { "" },
+            correctIndex = correctIndex.coerceIn(0, (nonEmptyCount - 1).coerceAtLeast(0)),
+            explanation = explanation.trim()
+        )
+        dao.updateQuizQuestion(updated)
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = roleLabel,
+                action = "تعديل سؤال في مسابقة",
+                details = "سؤال #${question.id} • ${updated.questionText.take(40)}"
+            )
+        )
+    }
+
     suspend fun deleteQuizQuestion(questionId: Int, roleLabel: String) {
         dao.deleteQuestionById(questionId)
         dao.insertAuditLog(
@@ -490,6 +543,36 @@ class SohbaRepository(
                 roleLabel = adminName,
                 action = "إضافة بند برنامج يومي",
                 details = "$typeKey: ${title.take(36)}"
+            )
+        )
+    }
+
+    suspend fun updateDailyPost(
+        post: DailyProgramPostEntity,
+        typeKey: String,
+        title: String,
+        content: String,
+        secondaryText: String,
+        optionsPipe: String,
+        correctIndex: Int,
+        targetCount: Int,
+        adminName: String
+    ) {
+        val updated = post.copy(
+            typeKey = typeKey.ifBlank { post.typeKey },
+            title = title.trim().ifBlank { post.title },
+            content = content.trim().ifBlank { post.content },
+            secondaryText = secondaryText.trim(),
+            optionsPipe = optionsPipe.trim(),
+            correctIndex = correctIndex.coerceIn(0, 3),
+            targetCount = targetCount.coerceIn(1, 1000)
+        )
+        dao.updateDailyPost(updated)
+        dao.insertAuditLog(
+            AuditLogEntity(
+                roleLabel = adminName,
+                action = "تعديل بند برنامج يومي",
+                details = "${updated.typeKey}: ${updated.title.take(36)}"
             )
         )
     }

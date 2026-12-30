@@ -1291,14 +1291,12 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             Triple(1503, 19 to 0, "ذكر المساء • اللَّهُمَّ صَلِّ عَلَى نَبِيِّنَا مُحَمَّدٍ")
         )
         slots.forEach { (id, hm, title) ->
-            val cal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, hm.first)
-                set(Calendar.MINUTE, hm.second)
-                set(Calendar.SECOND, 0)
-                if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
-            }
-            ReminderNotifier.schedulePrayerReminder(
-                app, id, cal.timeInMillis, title, "دقيقة واحدة تملأ ميزانك بالحسنات — افتح التطبيق وسبّح الآن 🤍"
+            ReminderNotifier.scheduleDailyClockAlarm(
+                context = app,
+                requestCode = id,
+                targetMinOfDay = hm.first * 60 + hm.second,
+                title = title,
+                body = "دقيقة واحدة تملأ ميزانك بالحسنات — افتح التطبيق وسبّح الآن 🤍"
             )
         }
         ReminderNotifier.showNotification(
@@ -1306,7 +1304,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             ReminderNotifier.CHANNEL_SOHBA,
             1510,
             "تم تفعيل تذكيرات الذكر ٣ مرات يومياً",
-            "صباحاً ٨:٣٠ • ظهراً ١:٣٠ • مساءً ٧:٠٠ بإذن الله"
+            "صباحاً ٨:٣٠ • ظهراً ١:٣٠ • مساءً ٧:٠٠ بإذن الله (تتكرر يومياً تلقائياً)"
         )
         _toastMessage.value = "تم تفعيل تذكير الأذكار ٣ مرات يومياً"
     }
@@ -1611,6 +1609,34 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun adminUpdateQuiz(
+        quiz: QuizEntity,
+        title: String,
+        category: String,
+        rewardXp: Int,
+        seconds: Int,
+        role: AdminRole
+    ) {
+        viewModelScope.launch {
+            repo.updateQuiz(quiz, title, category, rewardXp, seconds, "${adminLabel(role)} (${role.labelAr})")
+            _toastMessage.value = "تم حفظ تعديلات المسابقة بنجاح ✓"
+        }
+    }
+
+    fun adminUpdateQuizQuestion(
+        question: QuizQuestionEntity,
+        questionText: String,
+        options: List<String>,
+        correctIndex: Int,
+        explanation: String,
+        role: AdminRole
+    ) {
+        viewModelScope.launch {
+            repo.updateQuizQuestion(question, questionText, options, correctIndex, explanation, "${adminLabel(role)} (${role.labelAr})")
+            _toastMessage.value = "تم حفظ تعديل السؤال بنجاح ✓"
+        }
+    }
+
     fun adminDeleteQuizQuestion(questionId: Int, role: AdminRole) {
         viewModelScope.launch {
             repo.deleteQuizQuestion(questionId, "${adminLabel(role)} (${role.labelAr})")
@@ -1692,6 +1718,33 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 adminName = "${adminLabel(role)} (${role.labelAr})"
             )
             _toastMessage.value = "تم نشر المحتوى في البرنامج اليومي فوراً"
+        }
+    }
+
+    fun adminUpdateDailyPost(
+        post: DailyProgramPostEntity,
+        typeKey: String,
+        title: String,
+        content: String,
+        secondaryText: String,
+        optionsPipe: String,
+        correctIndex: Int,
+        targetCount: Int,
+        role: AdminRole
+    ) {
+        viewModelScope.launch {
+            repo.updateDailyPost(
+                post = post,
+                typeKey = typeKey,
+                title = title,
+                content = content,
+                secondaryText = secondaryText,
+                optionsPipe = optionsPipe,
+                correctIndex = correctIndex,
+                targetCount = targetCount,
+                adminName = "${adminLabel(role)} (${role.labelAr})"
+            )
+            _toastMessage.value = "تم حفظ تعديل البند بنجاح ✓"
         }
     }
 

@@ -313,13 +313,18 @@ class MainActivity : ComponentActivity() {
                                 val cutoffMs = System.currentTimeMillis() - 15L * 60_000L
                                 globalWakeups.forEach { entry ->
                                     val key = "fw_${entry.id}"
-                                    val entryMs = entry.createdAt?.toDate()?.time ?: 0L
+                                    val rawMs = entry.createdAt?.toDate()?.time
+                                    val isFresh = if (rawMs != null) {
+                                        rawMs >= cutoffMs
+                                    } else {
+                                        entry.dateKey == todayDateKey
+                                    }
                                     if (
                                         entry.id.isNotBlank() &&
                                         !alertPrefs.getBoolean(key, false) &&
                                         entry.userId != uid &&
                                         entry.status == "waiting" &&
-                                        entryMs >= cutoffMs
+                                        isFresh
                                     ) {
                                         alertPrefs.edit().putBoolean(key, true).apply()
                                         ReminderNotifier.showNotification(
@@ -389,6 +394,13 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                                cloudVm.refreshAppConfigNow(showToast = false)
+                                if (userProfile?.activeAccount == true && notifGranted) {
+                                    SohbaAlertService.start(context)
+                                }
+                            }
+
                             val updatePolicy by cloudVm.appUpdatePolicy.collectAsState()
                             val updateRequired = remember(updatePolicy) {
                                 updatePolicy.isUpdateRequired(
@@ -401,7 +413,9 @@ class MainActivity : ComponentActivity() {
                             }
                             var dismissedOptionalUpdateKey by remember { mutableStateOf<String?>(null) }
                             var adminBypassedUpdateKey by remember { mutableStateOf<String?>(null) }
+                            val isAdminEditing = cloudVm.isCloudAdmin && subScreen == SubScreen.Admin
                             val shouldShowUpdateGate = updateRequired &&
+                                !isAdminEditing &&
                                 adminBypassedUpdateKey != policyKey &&
                                 (updatePolicy.forceUpdate || dismissedOptionalUpdateKey != policyKey)
 

@@ -134,6 +134,9 @@ interface SohbaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuiz(quiz: QuizEntity): Long
 
+    @Update
+    suspend fun updateQuiz(quiz: QuizEntity)
+
     @Query("DELETE FROM quizzes WHERE id = :id")
     suspend fun deleteQuiz(id: Int)
 
@@ -145,6 +148,9 @@ interface SohbaDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuestions(questions: List<QuizQuestionEntity>)
+
+    @Update
+    suspend fun updateQuizQuestion(question: QuizQuestionEntity)
 
     @Query("DELETE FROM quiz_questions WHERE id = :questionId")
     suspend fun deleteQuestionById(questionId: Int)

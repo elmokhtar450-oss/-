@@ -12,6 +12,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +43,7 @@ fun ForceUpdateGate(
 ) {
     val context = LocalContext.current
     val links = policy.availableStoreLinks()
+    var urlOpenError by remember(policy) { mutableStateOf<String?>(null) }
 
     // Block hardware/gesture back press when update is mandatory
     if (policy.forceUpdate) {
@@ -210,8 +215,12 @@ fun ForceUpdateGate(
                             if (idx == 0) {
                                 Button(
                                     onClick = {
+                                        urlOpenError = null
                                         val ok = AppUpdatePolicy.openStoreUrl(context, link.url)
-                                        if (!ok) onOpenUrlFailed()
+                                        if (!ok) {
+                                            urlOpenError = "تعذر فتح الرابط — تأكد من تثبيت المتجر أو صحة الرابط."
+                                            onOpenUrlFailed()
+                                        }
                                     },
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
@@ -230,8 +239,12 @@ fun ForceUpdateGate(
                             } else {
                                 OutlinedButton(
                                     onClick = {
+                                        urlOpenError = null
                                         val ok = AppUpdatePolicy.openStoreUrl(context, link.url)
-                                        if (!ok) onOpenUrlFailed()
+                                        if (!ok) {
+                                            urlOpenError = "تعذر فتح رابط ${link.labelAr} — جرّب رابطاً آخر."
+                                            onOpenUrlFailed()
+                                        }
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
@@ -244,6 +257,14 @@ fun ForceUpdateGate(
                                     Text(link.labelAr, fontWeight = FontWeight.Bold)
                                 }
                             }
+                        }
+                        urlOpenError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
 

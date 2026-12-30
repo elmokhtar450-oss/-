@@ -488,6 +488,26 @@ class CloudRepository(private val db: FirebaseFirestore) {
             }
     }
 
+    suspend fun fetchAppConfigOnce(): Result<List<CloudAppConfig>> {
+        val path = "app_config"
+        return try {
+            val qs = try {
+                db.collection(path).get(com.google.firebase.firestore.Source.SERVER).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                db.collection(path).get().await()
+            }
+            val list = qs.documents.mapNotNull { it.toObject(CloudAppConfig::class.java, estimate) }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveAppConfig(
         configKey: String,
         title: String,
@@ -969,7 +989,10 @@ class CloudRepository(private val db: FirebaseFirestore) {
 
     fun observeFajrWakeupEntries(): Flow<List<CloudFajrWakeup>> {
         val path = "fajr_wakeup"
-        return db.collection(path).limit(100).snapshots()
+        return db.collection(path)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .snapshots()
             .map { qs ->
                 qs.documents.mapNotNull { it.toObject(CloudFajrWakeup::class.java, estimate) }
                     .sortedByDescending { it.createdAt?.seconds ?: 0L }

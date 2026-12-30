@@ -9,11 +9,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.cloud.AppUpdatePolicy
+import com.example.data.cloud.CloudConstants
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.components.PillTag
 import com.example.ui.theme.MosqueEmerald
@@ -24,40 +26,81 @@ fun AdminUpdatePanel(
     isLiveCloudAdmin: Boolean,
     onPreview: (AppUpdatePolicy) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     val currentPolicy by (cloudVm?.appUpdatePolicy?.collectAsState()
         ?: remember { mutableStateOf(AppUpdatePolicy()) })
+    val loadedFromCloud by (cloudVm?.updatePolicyLoadedFromCloud?.collectAsState()
+        ?: remember { mutableStateOf(false) })
+    val hasSavedPolicy by (cloudVm?.hasSavedUpdatePolicy?.collectAsState()
+        ?: remember { mutableStateOf(false) })
+    val isSaving by (cloudVm?.updatePolicySaving?.collectAsState()
+        ?: remember { mutableStateOf(false) })
+    val saveStatus by (cloudVm?.updatePolicyStatus?.collectAsState()
+        ?: remember { mutableStateOf<Pair<Boolean, String>?>(null) })
 
-    var enabled by remember(currentPolicy) { mutableStateOf(currentPolicy.enabled) }
-    var forceUpdate by remember(currentPolicy) { mutableStateOf(currentPolicy.forceUpdate) }
-    var versionName by remember(currentPolicy) {
-        mutableStateOf(currentPolicy.latestVersionName.ifBlank { BuildConfig.VERSION_NAME })
+    val suggestedNextName = remember { AppUpdatePolicy.nextSuggestedVersionName(BuildConfig.VERSION_NAME) }
+    val suggestedNextCode = remember { (BuildConfig.VERSION_CODE + 1).toString() }
+
+    // Form fields are initialized ONCE from cloud (never overwritten mid-edit when snapshots emit!)
+    var initializedFromCloud by remember { mutableStateOf(false) }
+    var userEdited by remember { mutableStateOf(false) }
+
+    var enabled by remember { mutableStateOf(currentPolicy.enabled) }
+    var forceUpdate by remember { mutableStateOf(currentPolicy.forceUpdate) }
+    var versionName by remember {
+        mutableStateOf(currentPolicy.latestVersionName.ifBlank { suggestedNextName })
     }
-    var versionCodeStr by remember(currentPolicy) {
+    var versionCodeStr by remember {
         mutableStateOf(
             if (currentPolicy.latestVersionCode > 0) currentPolicy.latestVersionCode.toString()
-            else BuildConfig.VERSION_CODE.toString()
+            else suggestedNextCode
         )
     }
-    var title by remember(currentPolicy) { mutableStateOf(currentPolicy.title) }
-    var message by remember(currentPolicy) { mutableStateOf(currentPolicy.message) }
-    var primaryUrl by remember(currentPolicy) { mutableStateOf(currentPolicy.primaryStoreUrl) }
-    var galaxyUrl by remember(currentPolicy) { mutableStateOf(currentPolicy.galaxyStoreUrl) }
-    var uptodownUrl by remember(currentPolicy) { mutableStateOf(currentPolicy.uptodownUrl) }
-    var appGalleryUrl by remember(currentPolicy) { mutableStateOf(currentPolicy.appGalleryUrl) }
-    var directApkUrl by remember(currentPolicy) { mutableStateOf(currentPolicy.directApkUrl) }
+    var title by remember { mutableStateOf(currentPolicy.title) }
+    var message by remember { mutableStateOf(currentPolicy.message) }
+    var primaryUrl by remember { mutableStateOf(currentPolicy.primaryStoreUrl) }
+    var galaxyUrl by remember { mutableStateOf(currentPolicy.galaxyStoreUrl) }
+    var uptodownUrl by remember { mutableStateOf(currentPolicy.uptodownUrl) }
+    var appGalleryUrl by remember { mutableStateOf(currentPolicy.appGalleryUrl) }
+    var directApkUrl by remember { mutableStateOf(currentPolicy.directApkUrl) }
+
+    fun applyPolicyToForm(p: AppUpdatePolicy) {
+        enabled = p.enabled
+        forceUpdate = p.forceUpdate
+        versionName = p.latestVersionName.ifBlank { suggestedNextName }
+        versionCodeStr = if (p.latestVersionCode > 0) p.latestVersionCode.toString() else suggestedNextCode
+        title = p.title
+        message = p.message
+        primaryUrl = p.primaryStoreUrl
+        galaxyUrl = p.galaxyStoreUrl
+        uptodownUrl = p.uptodownUrl
+        appGalleryUrl = p.appGalleryUrl
+        directApkUrl = p.directApkUrl
+    }
+
+    LaunchedEffect(cloudVm) {
+        cloudVm?.refreshAppConfigNow(showToast = false)
+    }
+
+    LaunchedEffect(loadedFromCloud, hasSavedPolicy) {
+        if (!initializedFromCloud && !userEdited && loadedFromCloud && hasSavedPolicy) {
+            applyPolicyToForm(currentPolicy)
+            initializedFromCloud = true
+        }
+    }
 
     fun buildDraft(): AppUpdatePolicy = AppUpdatePolicy(
         enabled = enabled,
         forceUpdate = forceUpdate,
-        latestVersionCode = versionCodeStr.toIntOrNull() ?: 0,
-        latestVersionName = versionName.trim(),
+        latestVersionCode = AppUpdatePolicy.normalizeDigits(versionCodeStr).toIntOrNull() ?: 0,
+        latestVersionName = AppUpdatePolicy.normalizeDigits(versionName).trim(),
         title = title.trim().ifBlank { AppUpdatePolicy.DEFAULT_TITLE },
         message = message.trim().ifBlank { AppUpdatePolicy.DEFAULT_MESSAGE },
-        primaryStoreUrl = primaryUrl.trim(),
-        galaxyStoreUrl = galaxyUrl.trim(),
-        uptodownUrl = uptodownUrl.trim(),
-        appGalleryUrl = appGalleryUrl.trim(),
-        directApkUrl = directApkUrl.trim()
+        primaryStoreUrl = AppUpdatePolicy.normalizeUrl(primaryUrl),
+        galaxyStoreUrl = AppUpdatePolicy.normalizeUrl(galaxyUrl),
+        uptodownUrl = AppUpdatePolicy.normalizeUrl(uptodownUrl),
+        appGalleryUrl = AppUpdatePolicy.normalizeUrl(appGalleryUrl),
+        directApkUrl = AppUpdatePolicy.normalizeUrl(directApkUrl)
     )
 
     LazyColumn(
@@ -80,51 +123,90 @@ fun AdminUpdatePanel(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "حالة التحديث على كل الهواتف",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        PillTag(
-                            text = if (currentPolicy.enabled) {
-                                if (currentPolicy.forceUpdate) "إجباري مفعّل" else "اختياري مفعّل"
-                            } else "متوقف",
-                            containerColor = if (currentPolicy.enabled) MosqueEmerald
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = if (currentPolicy.enabled) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "حالة التحديث على كل الهواتف",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                "نسختك المثبتة الآن: v${BuildConfig.VERSION_NAME} (كود ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            PillTag(
+                                text = if (currentPolicy.enabled) {
+                                    if (currentPolicy.forceUpdate) "إجباري مفعّل" else "اختياري مفعّل"
+                                } else "متوقف",
+                                containerColor = if (currentPolicy.enabled) MosqueEmerald
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = if (currentPolicy.enabled) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            IconButton(
+                                onClick = {
+                                    userEdited = false
+                                    initializedFromCloud = false
+                                    cloudVm?.refreshAppConfigNow(showToast = true)
+                                },
+                                modifier = Modifier.testTag("admin_update_refresh_cloud_btn")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "تحديث الحالة من السحابة")
+                            }
+                        }
+                    }
+
+                    val cloudLine = when {
+                        !loadedFromCloud && cloudVm != null -> "جاري الاتصال بفايربيز للتحقق من آخر إعداد محفوظ..."
+                        cloudVm == null -> "وضع محلي فقط (غير مسجل بـ Google)"
+                        !hasSavedPolicy -> "السحابة: لا يوجد تحديث منشور بعد"
+                        currentPolicy.enabled -> {
+                            val blocksCurrent = currentPolicy.isUpdateRequired(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                            "السحابة: مفعّل v${currentPolicy.latestVersionName.ifBlank { "?" }} (كود ${currentPolicy.latestVersionCode}) • " +
+                                if (blocksCurrent) "يوقف النسخة الحالية وأقدم ✓" else "لا يوقف النسخة الحالية"
+                        }
+                        else -> "السحابة: التحديث متوقف حالياً"
                     }
                     Text(
-                        "نسختك المثبتة الآن: v${BuildConfig.VERSION_NAME} (كود ${BuildConfig.VERSION_CODE})",
+                        cloudLine,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Bold,
+                        color = if (currentPolicy.enabled) MosqueEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (currentPolicy.enabled) {
-                        Text(
-                            "المنشور للناس: v${currentPolicy.latestVersionName.ifBlank { "?" }} (كود ${currentPolicy.latestVersionCode})",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MosqueEmerald
-                        )
-                    }
                 }
             }
         }
 
         if (!isLiveCloudAdmin) {
             item(key = "upd_not_admin_warning") {
+                val activeEmail = cloudVm?.userEmail.orEmpty()
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        "لازم تسجّل دخولك بحساب Google المعتمد للمطور عشان تنشر التحديث الإجباري لكل المستخدمين في العالم.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "الحفظ السحابي غير مفعّل لهذا الدخول",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            if (activeEmail.isBlank()) {
+                                "أنت داخل بدون حساب Google. لازم تسجّل دخولك بحساب المطور (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) عشان زر «نشر» يشتغل."
+                            } else {
+                                "الحساب الحالي: $activeEmail\nلازم تسجّل بحساب جوجل المعتمد للمطور: ${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
                 }
             }
         }
@@ -152,7 +234,11 @@ fun AdminUpdatePanel(
                         }
                         Switch(
                             checked = enabled,
-                            onCheckedChange = { enabled = it },
+                            onCheckedChange = {
+                                userEdited = true
+                                enabled = it
+                                cloudVm?.clearUpdatePolicyStatus()
+                            },
                             modifier = Modifier.testTag("admin_update_enabled_switch")
                         )
                     }
@@ -168,16 +254,22 @@ fun AdminUpdatePanel(
                         }
                         Switch(
                             checked = forceUpdate,
-                            onCheckedChange = { forceUpdate = it },
+                            onCheckedChange = {
+                                userEdited = true
+                                forceUpdate = it
+                            },
                             modifier = Modifier.testTag("admin_update_force_switch")
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = versionName,
-                            onValueChange = { versionName = it },
-                            label = { Text("الإصدار (مثال: 1.2)") },
+                            onValueChange = {
+                                userEdited = true
+                                versionName = AppUpdatePolicy.normalizeDigits(it)
+                            },
+                            label = { Text("الإصدار (مثال: $suggestedNextName)") },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
@@ -185,8 +277,11 @@ fun AdminUpdatePanel(
                         )
                         OutlinedTextField(
                             value = versionCodeStr,
-                            onValueChange = { versionCodeStr = it.filter { c -> c.isDigit() } },
-                            label = { Text("الكود (مثال: 3)") },
+                            onValueChange = {
+                                userEdited = true
+                                versionCodeStr = AppUpdatePolicy.normalizeDigits(it).filter { c -> c.isDigit() }
+                            },
+                            label = { Text("الكود (مثال: $suggestedNextCode)") },
                             singleLine = true,
                             modifier = Modifier
                                 .width(130.dp)
@@ -194,9 +289,22 @@ fun AdminUpdatePanel(
                         )
                     }
 
+                    TextButton(
+                        onClick = {
+                            userEdited = true
+                            versionName = suggestedNextName
+                            versionCodeStr = suggestedNextCode
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("ضبط تلقائي للإصدار الأعلى: v$suggestedNextName (كود $suggestedNextCode)")
+                    }
+
                     OutlinedTextField(
                         value = title,
-                        onValueChange = { title = it },
+                        onValueChange = { userEdited = true; title = it },
                         label = { Text("عنوان رسالة التحديث") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -204,7 +312,7 @@ fun AdminUpdatePanel(
 
                     OutlinedTextField(
                         value = message,
-                        onValueChange = { message = it },
+                        onValueChange = { userEdited = true; message = it },
                         label = { Text("نص الرسالة للمستخدم") },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
@@ -224,7 +332,7 @@ fun AdminUpdatePanel(
 
                     OutlinedTextField(
                         value = primaryUrl,
-                        onValueChange = { primaryUrl = it },
+                        onValueChange = { userEdited = true; primaryUrl = it },
                         label = { Text("الرابط الرئيسي (زر «تحديث الآن»)") },
                         placeholder = { Text("https://...") },
                         singleLine = true,
@@ -235,7 +343,7 @@ fun AdminUpdatePanel(
 
                     OutlinedTextField(
                         value = galaxyUrl,
-                        onValueChange = { galaxyUrl = it },
+                        onValueChange = { userEdited = true; galaxyUrl = it },
                         label = { Text("رابط متجر سامسونج Galaxy Store") },
                         placeholder = { Text("https://galaxystore.samsung.com/...") },
                         singleLine = true,
@@ -244,7 +352,7 @@ fun AdminUpdatePanel(
 
                     OutlinedTextField(
                         value = uptodownUrl,
-                        onValueChange = { uptodownUrl = it },
+                        onValueChange = { userEdited = true; uptodownUrl = it },
                         label = { Text("رابط متجر Uptodown") },
                         placeholder = { Text("https://...en.uptodown.com/android") },
                         singleLine = true,
@@ -253,7 +361,7 @@ fun AdminUpdatePanel(
 
                     OutlinedTextField(
                         value = appGalleryUrl,
-                        onValueChange = { appGalleryUrl = it },
+                        onValueChange = { userEdited = true; appGalleryUrl = it },
                         label = { Text("رابط متجر هواوي AppGallery") },
                         placeholder = { Text("https://appgallery.huawei.com/...") },
                         singleLine = true,
@@ -262,7 +370,7 @@ fun AdminUpdatePanel(
 
                     OutlinedTextField(
                         value = directApkUrl,
-                        onValueChange = { directApkUrl = it },
+                        onValueChange = { userEdited = true; directApkUrl = it },
                         label = { Text("رابط تحميل APK مباشر (اختياري)") },
                         placeholder = { Text("https://.../sohba.apk") },
                         singleLine = true,
@@ -270,26 +378,89 @@ fun AdminUpdatePanel(
                     )
 
                     val draft = buildDraft()
+                    val willTriggerOnCurrent = draft.isUpdateRequired(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
                     val hasAnyLink = draft.availableStoreLinks().isNotEmpty()
-                    if (enabled && !hasAnyLink) {
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            willTriggerOnCurrent && hasAnyLink -> MosqueEmerald.copy(alpha = 0.14f)
+                            else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            "تنبيه: فعّلت نافذة التحديث بدون وضع رابط متجر أو تحميل.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
+                            text = when {
+                                !enabled -> "المفتاح مغلق حالياً: لن تظهر شاشة التحديث للمستخدمين عند النشر."
+                                !willTriggerOnCurrent -> "تنبيه مهم: الإصدار (${draft.latestVersionName} / كود ${draft.latestVersionCode}) ليس أكبر من النسخة الحالية (v${BuildConfig.VERSION_NAME} / كود ${BuildConfig.VERSION_CODE}) — ارفع الرقم أو الكود عشان تظهر الشاشة للناس!"
+                                !hasAnyLink -> "تنبيه: فعّلت نافذة التحديث بدون وضع رابط متجر أو تحميل صحيح."
+                                else -> "جاهز ✓ ستظهر شاشة التحديث فوراً لكل من يستخدم v${BuildConfig.VERSION_NAME} (كود ${BuildConfig.VERSION_CODE}) أو أقدم."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                                willTriggerOnCurrent && hasAnyLink -> MosqueEmerald
+                                else -> MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.padding(12.dp)
                         )
                     }
 
+                    saveStatus?.let { (ok, msg) ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (ok) MosqueEmerald.copy(alpha = 0.16f) else MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_update_save_status")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = if (ok) MosqueEmerald else MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (ok) MosqueEmerald else MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
                     Button(
-                        onClick = { cloudVm?.adminSaveUpdatePolicy(draft) },
-                        enabled = isLiveCloudAdmin && cloudVm != null,
+                        onClick = {
+                            focusManager.clearFocus()
+                            userEdited = false
+                            initializedFromCloud = true
+                            cloudVm?.adminSaveUpdatePolicy(draft)
+                        },
+                        enabled = isLiveCloudAdmin && cloudVm != null && !isSaving,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
                             .testTag("admin_update_publish_button")
                     ) {
-                        Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("نشر إعدادات التحديث لكل المستخدمين فوراً", fontWeight = FontWeight.Bold)
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("جارٍ النشر لكل الهواتف...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("نشر إعدادات التحديث لكل المستخدمين فوراً", fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     Row(
@@ -297,7 +468,10 @@ fun AdminUpdatePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { onPreview(draft.copy(enabled = true)) },
+                            onClick = {
+                                focusManager.clearFocus()
+                                onPreview(draft.copy(enabled = true))
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -307,13 +481,16 @@ fun AdminUpdatePanel(
                             Spacer(Modifier.width(6.dp))
                             Text("معاينة")
                         }
-                        if (currentPolicy.enabled) {
+                        if (currentPolicy.enabled || enabled) {
                             OutlinedButton(
                                 onClick = {
+                                    focusManager.clearFocus()
                                     enabled = false
+                                    userEdited = false
+                                    initializedFromCloud = true
                                     cloudVm?.adminSaveUpdatePolicy(draft.copy(enabled = false))
                                 },
-                                enabled = isLiveCloudAdmin && cloudVm != null,
+                                enabled = isLiveCloudAdmin && cloudVm != null && !isSaving,
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                 modifier = Modifier
                                     .weight(1f)
@@ -326,28 +503,6 @@ fun AdminUpdatePanel(
                             }
                         }
                     }
-                }
-            }
-        }
-
-        item(key = "upd_steps_tip") {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        "خطوات إصدار أي تحديث جديد:",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text("١. ارفع الإصدار الجديد بنفس مفتاح التوقيع (Keystore) على سامسونج / Uptodown / هواوي.", style = MaterialTheme.typography.bodySmall)
-                    Text("٢. ادخل هنا واكتب رقم الإصدار والكود الجديدين ورابط المتجر وفعّل «تحديث إجباري».", style = MaterialTheme.typography.bodySmall)
-                    Text("٣. أي مستخدم بنسخة قديمة هيظهرله فوراً شاشة التحديث ومش هيقدر يدخل غير لما يحدّث، وبياناته محفوظة 100%.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

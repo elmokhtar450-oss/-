@@ -523,6 +523,148 @@ class AdhanAndAccountIsolationTest {
         val nameOnly = parsed.copy(latestVersionCode = 0, latestVersionName = "1.2")
         assertTrue(nameOnly.isUpdateRequired(installedVersionCode = 2, installedVersionName = "1.1"))
         assertEquals(false, nameOnly.isUpdateRequired(installedVersionCode = 2, installedVersionName = "1.2"))
+
+        // Arabic-Indic digits & invisible bidi chars in pasted links must work cleanly
+        val arabicPolicy = com.example.data.cloud.AppUpdatePolicy(
+            enabled = true,
+            latestVersionName = "١.٢",
+            primaryStoreUrl = "\u200F https://galaxystore.samsung.com/app \n"
+        )
+        assertTrue(arabicPolicy.isUpdateRequired(2, "1.1"))
+        assertEquals("https://galaxystore.samsung.com/app", arabicPolicy.availableStoreLinks().first().url)
+        assertEquals("1.2", com.example.data.cloud.AppUpdatePolicy.nextSuggestedVersionName("1.1"))
+
+        // Very long messages + 5 long URLs must never exceed Firestore's 2000-char value cap
+        val longPolicy = com.example.data.cloud.AppUpdatePolicy(
+            enabled = true,
+            title = "تحديث".repeat(50),
+            message = "رسالة طويلة جداً ".repeat(80),
+            primaryStoreUrl = "https://example.com/" + "a".repeat(300),
+            galaxyStoreUrl = "https://example.com/" + "b".repeat(300),
+            uptodownUrl = "https://example.com/" + "c".repeat(300),
+            appGalleryUrl = "https://example.com/" + "d".repeat(300),
+            directApkUrl = "https://example.com/" + "e".repeat(300)
+        )
+        val json = longPolicy.toJsonString()
+        assertTrue("Serialized policy JSON (${json.length}) must stay <= 1900 chars", json.length <= 1900)
+        assertEquals(true, com.example.data.cloud.AppUpdatePolicy.fromJson(json).enabled)
+    }
+
+    @Test
+    fun `editing local quiz quiz question and daily post persists cleanly in room`() = runTest {
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(
+            context,
+            com.example.data.local.SohbaDatabase::class.java
+        ).allowMainThreadQueries().build()
+        try {
+            val repo = com.example.data.repository.SohbaRepository(db.dao(), UserPreferences(context))
+
+            repo.createQuizWithQuestion(
+                title = "مسابقة قديمة",
+                category = "عام",
+                rewardXp = 50,
+                seconds = 15,
+                questionText = "سؤال قبل التعديل",
+                options = listOf("أ", "ب", "ج", "د"),
+                correctIndex = 0,
+                explanation = "شرح قديم",
+                roleLabel = "مشرف"
+            )
+            val createdQuiz = repo.quizzes.first().first()
+            repo.updateQuiz(
+                quiz = createdQuiz,
+                title = "مسابقة بعد التعديل",
+                category = "السيرة النبوية",
+                rewardXp = 180,
+                seconds = 30,
+                roleLabel = "مشرف"
+            )
+            val editedQuiz = repo.quizzes.first().first()
+            assertEquals("مسابقة بعد التعديل", editedQuiz.title)
+            assertEquals("السيرة النبوية", editedQuiz.categoryLabel)
+            assertEquals(180, editedQuiz.rewardXp)
+            assertEquals(30, editedQuiz.durationSecondsPerQuestion)
+
+            val createdQ = repo.getQuizQuestions(editedQuiz.id).first()
+            repo.updateQuizQuestion(
+                question = createdQ,
+                questionText = "سؤال بعد التعديل",
+                options = listOf("١", "٢", "٣", "٤"),
+                correctIndex = 2,
+                explanation = "شرح جديد",
+                roleLabel = "مشرف"
+            )
+            val editedQ = repo.getQuizQuestions(editedQuiz.id).first()
+            assertEquals("سؤال بعد التعديل", editedQ.questionText)
+            assertEquals("٣", editedQ.optionC)
+            assertEquals(2, editedQ.correctIndex)
+            assertEquals("شرح جديد", editedQ.explanation)
+
+            repo.addDailyPost(
+                typeKey = "quiz_religion",
+                title = "عنوان قديم",
+                content = "سؤال ديني قديم",
+                secondaryText = "شرح قديم",
+                optionsPipe = "خيار١|خيار٢",
+                correctIndex = 0,
+                targetCount = 1,
+                adminName = "مشرف"
+            )
+            val createdPost = repo.dailyPosts.first().first()
+            repo.updateDailyPost(
+                post = createdPost,
+                typeKey = "quiz_religion",
+                title = "عنوان محدّث",
+                content = "سؤال ديني محدّث",
+                secondaryText = "شرح محدّث",
+                optionsPipe = "أ|ب|ج",
+                correctIndex = 2,
+                targetCount = 1,
+                adminName = "مشرف"
+            )
+            val editedPost = repo.dailyPosts.first().first()
+            assertEquals("عنوان محدّث", editedPost.title)
+            assertEquals("سؤال ديني محدّث", editedPost.content)
+            assertEquals("شرح محدّث", editedPost.secondaryText)
+            assertEquals("أ|ب|ج", editedPost.optionsPipe)
+            assertEquals(2, editedPost.correctIndex)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `cloud quiz codec reflects edited quiz metadata and edited question cleanly`() {
+        val editedQuizPost = com.example.data.cloud.CloudDailyProgramPost(
+            id = "quiz_edit_1",
+            sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ,
+            title = "مسابقة رمضان المعدّلة",
+            subtitle = com.example.data.cloud.CloudQuizCodec.encodeQuizMeta("الفقه", 250, 35)
+        )
+        val editedQuestionPost = com.example.data.cloud.CloudDailyProgramPost(
+            id = "q_edit_1",
+            sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
+            title = "متى فُرض الصيام؟",
+            subtitle = "quiz_edit_1",
+            body = "في أي سنة هجرية فُرض صيام رمضان؟",
+            optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(
+                listOf("السنة الأولى", "السنة الثانية", "السنة الثالثة", "السنة الرابعة")
+            ),
+            correctOptionIndex = 1,
+            answerText = "فُرض في شهر شعبان من السنة الثانية للهجرة"
+        )
+        val result = com.example.data.cloud.CloudQuizCodec.extractGlobalQuizzes(
+            listOf(editedQuizPost, editedQuestionPost)
+        ).single()
+        assertEquals("مسابقة رمضان المعدّلة", result.quiz.title)
+        assertEquals("الفقه", result.quiz.categoryLabel)
+        assertEquals(250, result.quiz.rewardXp)
+        assertEquals(35, result.quiz.durationSecondsPerQuestion)
+        val q = result.questions.single().second
+        assertEquals("في أي سنة هجرية فُرض صيام رمضان؟", q.questionText)
+        assertEquals("السنة الثانية", q.optionB)
+        assertEquals(1, q.correctIndex)
+        assertEquals("فُرض في شهر شعبان من السنة الثانية للهجرة", q.explanation)
     }
 }
 

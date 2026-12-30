@@ -145,12 +145,39 @@ class BootReceiver : BroadcastReceiver() {
                             )
                         }
                     }
+                    // Also re-arm the 3 daily Dhikr reminders (08:30, 13:30, 19:00)
+                    listOf(
+                        Triple(1501, 8 * 60 + 30, "ذكر الصباح • سُبْحَانَ اللَّهِ وَبِحَمْدِهِ"),
+                        Triple(1502, 13 * 60 + 30, "ذكر الظهر • الْحَمْدُ لِلَّهِ حَمْدًا كَثِيرًا"),
+                        Triple(1503, 19 * 60 + 0, "ذكر المساء • اللَّهُمَّ صَلِّ عَلَى نَبِيِّنَا مُحَمَّدٍ")
+                    ).forEach { (reqId, minOfDay, title) ->
+                        ReminderNotifier.scheduleDailyClockAlarm(
+                            context = context,
+                            requestCode = reqId,
+                            targetMinOfDay = minOfDay,
+                            title = title,
+                            body = "دقيقة واحدة تملأ ميزانك بالحسنات — افتح التطبيق وسبّح الآن 🤍"
+                        )
+                    }
+                    // Weekly Friday Salawat & Surah Al-Kahf reminder
+                    ReminderNotifier.scheduleSingleWeeklyReminder(
+                        context = context,
+                        requestCode = 1305,
+                        dayOfWeek = Calendar.FRIDAY,
+                        hour = 9,
+                        minute = 0,
+                        title = "جمعة مباركة 🌿 أكثروا من الصلاة على النبي ﷺ",
+                        body = "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • لا تنسَ سورة الكهف والدعاء في ساعة الإجابة"
+                    )
                 } else {
                     PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, _ ->
                         ReminderNotifier.cancelAlarm(context, 6200 + idx)
                     }
                     ReminderNotifier.cancelAlarm(context, 6300)
                     ReminderNotifier.cancelAlarm(context, 6301)
+                    ReminderNotifier.cancelAlarm(context, 1501)
+                    ReminderNotifier.cancelAlarm(context, 1502)
+                    ReminderNotifier.cancelAlarm(context, 1503)
                 }
                 if (p.halfHourDhikrEnabled) {
                     ReminderNotifier.scheduleHalfHourDhikr(context)

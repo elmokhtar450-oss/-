@@ -85,16 +85,76 @@ class CloudSyncViewModel(
         }
     }
 
-    val appConfigs: StateFlow<List<CloudAppConfig>> = repo.observeAppConfig()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _appConfigsOverride = MutableStateFlow<List<CloudAppConfig>?>(null)
+    private val _updatePolicyLoadedFromCloud = MutableStateFlow(false)
+    val updatePolicyLoadedFromCloud: StateFlow<Boolean> = _updatePolicyLoadedFromCloud.asStateFlow()
+
+    private val _hasSavedUpdatePolicy = MutableStateFlow(false)
+    val hasSavedUpdatePolicy: StateFlow<Boolean> = _hasSavedUpdatePolicy.asStateFlow()
+
+    private val liveAppConfigs: StateFlow<List<CloudAppConfig>> = repo.observeAppConfig()
+        .onEach { list ->
+            if (list.isNotEmpty()) {
+                _appConfigsOverride.value = null
+                _updatePolicyLoadedFromCloud.value = true
+                _hasSavedUpdatePolicy.value = list.any { it.configKey == AppUpdatePolicy.CONFIG_KEY }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val appConfigs: StateFlow<List<CloudAppConfig>> =
+        combine(liveAppConfigs, _appConfigsOverride) { live, override ->
+            when {
+                override != null -> override
+                live.isNotEmpty() -> live
+                else -> emptyList()
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val configMap: StateFlow<Map<String, String>> = appConfigs
         .map { list -> list.associate { it.configKey to it.value } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val appUpdatePolicy: StateFlow<AppUpdatePolicy> = configMap
         .map { map -> AppUpdatePolicy.fromJson(map[AppUpdatePolicy.CONFIG_KEY]) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUpdatePolicy())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppUpdatePolicy())
+
+    private val _updatePolicySaving = MutableStateFlow(false)
+    val updatePolicySaving: StateFlow<Boolean> = _updatePolicySaving.asStateFlow()
+
+    // Pair(isSuccess, messageAr) displayed inline inside AdminUpdatePanel
+    private val _updatePolicyStatus = MutableStateFlow<Pair<Boolean, String>?>(null)
+    val updatePolicyStatus: StateFlow<Pair<Boolean, String>?> = _updatePolicyStatus.asStateFlow()
+
+    fun refreshAppConfigNow(showToast: Boolean = false) {
+        viewModelScope.launch {
+            val res = repo.fetchAppConfigOnce()
+            res.onSuccess { list ->
+                _appConfigsOverride.value = list
+                _updatePolicyLoadedFromCloud.value = true
+                _hasSavedUpdatePolicy.value = list.any { it.configKey == AppUpdatePolicy.CONFIG_KEY }
+                if (showToast) {
+                    val saved = list.firstOrNull { it.configKey == AppUpdatePolicy.CONFIG_KEY }
+                    val msg = if (saved == null) {
+                        "تم الفحص من السحابة ✓ لا يوجد تحديث منشور بعد"
+                    } else {
+                        val p = AppUpdatePolicy.fromJson(saved.value)
+                        if (p.enabled) "السحابة: تحديث مفعّل (v${p.latestVersionName} / كود ${p.latestVersionCode}) ✓"
+                        else "السحابة: التحديث متوقف حالياً ✓"
+                    }
+                    _updatePolicyStatus.value = true to msg
+                }
+            }.onFailure { e ->
+                if (showToast) {
+                    _updatePolicyStatus.value = false to friendlyCloudErrorAr(e)
+                }
+            }
+        }
+    }
+
+    fun clearUpdatePolicyStatus() {
+        _updatePolicyStatus.value = null
+    }
 
     val dailyTasks: StateFlow<List<CloudDailyTask>> = repo.observeDailyTasks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -490,6 +550,8 @@ class CloudSyncViewModel(
 
     fun adminSaveUpdatePolicy(policy: AppUpdatePolicy) {
         viewModelScope.launch {
+            _updatePolicySaving.value = true
+            _updatePolicyStatus.value = null
             val res = repo.saveAppConfig(
                 configKey = AppUpdatePolicy.CONFIG_KEY,
                 title = AppUpdatePolicy.CONFIG_TITLE,
@@ -497,13 +559,36 @@ class CloudSyncViewModel(
                 category = AppUpdatePolicy.CONFIG_CATEGORY,
                 updatedBy = uid
             )
-            _feedbackMessage.value = if (res.isSuccess) {
-                if (policy.enabled) {
-                    "تم تفعيل رسالة التحديث لكل المستخدمين فوراً ✓"
+            _updatePolicySaving.value = false
+            res.onSuccess {
+                // Immediately reflect locally and confirm from Firestore
+                val currentList = appConfigs.value.toMutableList()
+                val idx = currentList.indexOfFirst { it.configKey == AppUpdatePolicy.CONFIG_KEY }
+                val updatedDoc = CloudAppConfig(
+                    id = AppUpdatePolicy.CONFIG_KEY,
+                    configKey = AppUpdatePolicy.CONFIG_KEY,
+                    title = AppUpdatePolicy.CONFIG_TITLE,
+                    value = policy.toJsonString(),
+                    category = AppUpdatePolicy.CONFIG_CATEGORY,
+                    updatedBy = uid
+                )
+                if (idx >= 0) currentList[idx] = updatedDoc else currentList.add(updatedDoc)
+                _appConfigsOverride.value = currentList
+                _updatePolicyLoadedFromCloud.value = true
+                _hasSavedUpdatePolicy.value = true
+
+                val msg = if (policy.enabled) {
+                    "تم حفظ وتفعيل رسالة التحديث لكل المستخدمين فوراً (v${policy.latestVersionName} / كود ${policy.latestVersionCode}) ✓"
                 } else {
                     "تم إيقاف رسالة التحديث بنجاح ✓"
                 }
-            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+                _updatePolicyStatus.value = true to msg
+                _feedbackMessage.value = msg
+            }.onFailure { e ->
+                val msg = friendlyCloudErrorAr(e)
+                _updatePolicyStatus.value = false to msg
+                _feedbackMessage.value = msg
+            }
         }
     }
 
@@ -655,6 +740,101 @@ class CloudSyncViewModel(
             )
             _feedbackMessage.value = if (res.isSuccess) {
                 "تم إضافة السؤال للمسابقة لكل الحسابات فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminUpdateDailyProgramPost(
+        postId: String,
+        sectionKey: String,
+        title: String,
+        body: String,
+        subtitle: String,
+        optionsJson: String,
+        correctIndex: Int,
+        answerText: String = "",
+        sortOrder: Int = 0
+    ) {
+        if (postId.isBlank()) return
+        viewModelScope.launch {
+            val res = repo.saveDailyProgramPostWithId(
+                CloudDailyProgramPost(
+                    id = postId,
+                    sectionKey = sectionKey,
+                    title = title,
+                    body = body,
+                    subtitle = subtitle,
+                    optionsJson = optionsJson,
+                    correctOptionIndex = correctIndex,
+                    answerText = answerText,
+                    sortOrder = sortOrder
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم حفظ التعديل لكل الحسابات فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminUpdateGlobalQuiz(
+        quizCloudId: String,
+        title: String,
+        category: String,
+        rewardXp: Int,
+        seconds: Int
+    ) {
+        if (quizCloudId.isBlank()) return
+        viewModelScope.launch {
+            val existingSort = dailyProgramPosts.value.firstOrNull { it.id == quizCloudId }?.sortOrder ?: 1
+            val res = repo.saveDailyProgramPostWithId(
+                CloudDailyProgramPost(
+                    id = quizCloudId,
+                    sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ,
+                    title = title.trim(),
+                    body = "",
+                    subtitle = com.example.data.cloud.CloudQuizCodec.encodeQuizMeta(category, rewardXp, seconds),
+                    optionsJson = "",
+                    correctOptionIndex = -1,
+                    answerText = "",
+                    sortOrder = existingSort
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم حفظ تعديلات المسابقة لكل الحسابات فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminUpdateGlobalQuizQuestion(
+        questionCloudId: String,
+        quizCloudId: String,
+        questionText: String,
+        options: List<String>,
+        correctIndex: Int,
+        explanation: String
+    ) {
+        if (questionCloudId.isBlank()) return
+        viewModelScope.launch {
+            val existingSort = dailyProgramPosts.value.firstOrNull { it.id == questionCloudId }?.sortOrder ?: 1
+            val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+            val res = repo.saveDailyProgramPostWithId(
+                CloudDailyProgramPost(
+                    id = questionCloudId,
+                    sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
+                    title = questionText.trim().take(200),
+                    body = questionText.trim(),
+                    subtitle = quizCloudId,
+                    optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(cleanOpts),
+                    correctOptionIndex = correctIndex.coerceIn(0, (cleanOpts.size - 1).coerceAtLeast(0)),
+                    answerText = explanation.trim().take(1000),
+                    sortOrder = existingSort
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم حفظ تعديل السؤال لكل الحسابات فوراً ✓"
             } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }

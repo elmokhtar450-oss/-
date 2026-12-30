@@ -99,11 +99,24 @@ fun AdminScreen(
     var editingMember by remember { mutableStateOf<SohbaMemberEntity?>(null) }
     var showAddMember by remember { mutableStateOf(false) }
     var managingQuiz by remember { mutableStateOf<QuizEntity?>(null) }
+    var editingQuiz by remember { mutableStateOf<QuizEntity?>(null) }
+    var editingCloudQuiz by remember { mutableStateOf<com.example.data.cloud.CloudGlobalQuizItem?>(null) }
+    var editingDailyPost by remember { mutableStateOf<DailyProgramPostEntity?>(null) }
+    var editingCloudDailyPost by remember { mutableStateOf<com.example.data.cloud.CloudDailyProgramPost?>(null) }
     var pendingBanUser by remember { mutableStateOf<CloudUserProfile?>(null) }
     var showPurgeAllDialog by remember { mutableStateOf(false) }
     var previewUpdatePolicy by remember { mutableStateOf<com.example.data.cloud.AppUpdatePolicy?>(null) }
+    val adminSnackbarHostState = remember { SnackbarHostState() }
+    val adminToast by vm.toastMessage.collectAsState()
+    LaunchedEffect(adminToast) {
+        adminToast?.let {
+            adminSnackbarHostState.showSnackbar(it)
+            vm.consumeToast()
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(adminSnackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -127,6 +140,7 @@ fun AdminScreen(
                         onRefresh = {
                             vm.refreshAppData {
                                 if (isLiveCloudAdmin) cloudVm?.reloadAdminUsers()
+                                cloudVm?.refreshAppConfigNow(showToast = activeTabId == 10)
                             }
                         },
                         testTag = "admin_refresh_button"
@@ -424,6 +438,12 @@ fun AdminScreen(
                                             Text(cp.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         if (isLiveCloudAdmin) {
+                                            IconButton(
+                                                onClick = { editingCloudDailyPost = cp },
+                                                modifier = Modifier.testTag("edit_cloud_post_${cp.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "تعديل عالمياً", tint = MaterialTheme.colorScheme.primary)
+                                            }
                                             IconButton(onClick = { cloudVm?.adminDeleteDailyProgramPost(cp.id) }) {
                                                 Icon(Icons.Rounded.Delete, contentDescription = "حذف عالمياً", tint = MaterialTheme.colorScheme.error)
                                             }
@@ -441,6 +461,12 @@ fun AdminScreen(
                                         Spacer(Modifier.height(4.dp))
                                         Text(post.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Text(post.content, style = MaterialTheme.typography.bodySmall, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(
+                                        onClick = { editingDailyPost = post },
+                                        modifier = Modifier.testTag("edit_local_post_${post.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "تعديل البند", tint = MaterialTheme.colorScheme.primary)
                                     }
                                     IconButton(onClick = { vm.adminDeleteDailyPost(post.id, selectedRole) }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "حذف البند", tint = MaterialTheme.colorScheme.error)
@@ -933,6 +959,7 @@ fun AdminScreen(
                     var explanation by remember { mutableStateOf("") }
                     var correct by remember { mutableIntStateOf(0) }
                     val draftQuestions = remember { mutableStateListOf<QuizQuestionEntity>() }
+                    var editingDraftIndex by remember { mutableStateOf<Int?>(null) }
 
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item(key = "quiz_builder_card") {
@@ -948,7 +975,11 @@ fun AdminScreen(
 
                                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                     Text(
-                                        "أضف سؤالاً إلى هذه المسابقة (المضاف حالياً: ${draftQuestions.size}):",
+                                        if (editingDraftIndex != null) {
+                                            "تعديل السؤال رقم ${(editingDraftIndex ?: 0) + 1}:"
+                                        } else {
+                                            "أضف سؤالاً إلى هذه المسابقة (المضاف حالياً: ${draftQuestions.size}):"
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
@@ -964,10 +995,13 @@ fun AdminScreen(
                                             FilterChip(selected = correct == i, onClick = { correct = i }, label = { Text("صحيح: ${i + 1}") }, modifier = Modifier.heightIn(min = 48.dp))
                                         }
                                     }
-                                    FilledTonalButton(
-                                        onClick = {
-                                            draftQuestions.add(
-                                                QuizQuestionEntity(
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                val updated = QuizQuestionEntity(
                                                     quizId = 0,
                                                     questionText = qText.trim(),
                                                     optionA = optA.trim(),
@@ -977,23 +1011,51 @@ fun AdminScreen(
                                                     correctIndex = correct,
                                                     explanation = explanation.trim()
                                                 )
+                                                val editIdx = editingDraftIndex
+                                                if (editIdx != null && editIdx in draftQuestions.indices) {
+                                                    draftQuestions[editIdx] = updated
+                                                    editingDraftIndex = null
+                                                    vm.showToast("تم حفظ تعديل السؤال في القائمة ✓")
+                                                } else {
+                                                    draftQuestions.add(updated)
+                                                }
+                                                qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
+                                            },
+                                            enabled = qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank(),
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("quiz_draft_save_btn")
+                                        ) {
+                                            Icon(
+                                                if (editingDraftIndex != null) Icons.Rounded.Check else Icons.Rounded.AddCircleOutline,
+                                                contentDescription = null
                                             )
-                                            qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
-                                        },
-                                        enabled = qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank(),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("أضف هذا السؤال للقائمة (${draftQuestions.size})")
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (editingDraftIndex != null) "حفظ تعديل السؤال"
+                                                else "أضف هذا السؤال للقائمة (${draftQuestions.size})"
+                                            )
+                                        }
+                                        if (editingDraftIndex != null) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    editingDraftIndex = null
+                                                    qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("إلغاء") }
+                                        }
                                     }
 
                                     if (draftQuestions.isNotEmpty()) {
                                         Spacer(Modifier.height(4.dp))
                                         draftQuestions.forEachIndexed { idx, dq ->
+                                            val isBeingEdited = editingDraftIndex == idx
                                             Surface(
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                                color = if (isBeingEdited) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainer
+                                                },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
@@ -1004,7 +1066,30 @@ fun AdminScreen(
                                                         Text("${idx + 1}. ${dq.questionText}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                                                         Text("الإجابة الصحيحة: خيار ${dq.correctIndex + 1}", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
                                                     }
-                                                    IconButton(onClick = { draftQuestions.removeAt(idx) }) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            editingDraftIndex = idx
+                                                            qText = dq.questionText
+                                                            optA = dq.optionA
+                                                            optB = dq.optionB
+                                                            optC = dq.optionC
+                                                            optD = dq.optionD
+                                                            explanation = dq.explanation
+                                                            correct = dq.correctIndex.coerceIn(0, 3)
+                                                        },
+                                                        modifier = Modifier.testTag("draft_q_edit_$idx")
+                                                    ) {
+                                                        Icon(Icons.Rounded.Edit, contentDescription = "تعديل السؤال", tint = MaterialTheme.colorScheme.primary)
+                                                    }
+                                                    IconButton(onClick = {
+                                                        draftQuestions.removeAt(idx)
+                                                        if (editingDraftIndex == idx) {
+                                                            editingDraftIndex = null
+                                                            qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
+                                                        } else if ((editingDraftIndex ?: -1) > idx) {
+                                                            editingDraftIndex = editingDraftIndex!! - 1
+                                                        }
+                                                    }) {
                                                         Icon(Icons.Rounded.Close, contentDescription = "إزالة السؤال", tint = MaterialTheme.colorScheme.error)
                                                     }
                                                 }
@@ -1016,19 +1101,23 @@ fun AdminScreen(
                                     Button(
                                         onClick = {
                                             val finalQuestions = draftQuestions.toMutableList()
+                                            val pendingEditIdx = editingDraftIndex
                                             if (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank()) {
-                                                finalQuestions.add(
-                                                    QuizQuestionEntity(
-                                                        quizId = 0,
-                                                        questionText = qText.trim(),
-                                                        optionA = optA.trim(),
-                                                        optionB = optB.trim(),
-                                                        optionC = optC.trim(),
-                                                        optionD = optD.trim(),
-                                                        correctIndex = correct,
-                                                        explanation = explanation.trim()
-                                                    )
+                                                val typed = QuizQuestionEntity(
+                                                    quizId = 0,
+                                                    questionText = qText.trim(),
+                                                    optionA = optA.trim(),
+                                                    optionB = optB.trim(),
+                                                    optionC = optC.trim(),
+                                                    optionD = optD.trim(),
+                                                    correctIndex = correct,
+                                                    explanation = explanation.trim()
                                                 )
+                                                if (pendingEditIdx != null && pendingEditIdx in finalQuestions.indices) {
+                                                    finalQuestions[pendingEditIdx] = typed
+                                                } else {
+                                                    finalQuestions.add(typed)
+                                                }
                                             }
                                             vm.adminCreateQuizWithQuestions(
                                                 title = title,
@@ -1048,6 +1137,7 @@ fun AdminScreen(
                                                 )
                                             }
                                             title = ""; qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
+                                            editingDraftIndex = null
                                             draftQuestions.clear()
                                         },
                                         enabled = title.isNotBlank() && (draftQuestions.isNotEmpty() || (qText.isNotBlank() && optA.isNotBlank() && optB.isNotBlank())),
@@ -1090,6 +1180,12 @@ fun AdminScreen(
                                             Text("الأسئلة (${item.questions.size})")
                                         }
                                         if (isLiveCloudAdmin) {
+                                            IconButton(
+                                                onClick = { editingCloudQuiz = item },
+                                                modifier = Modifier.testTag("edit_cloud_quiz_${item.cloudId}")
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "تعديل المسابقة عالمياً", tint = MaterialTheme.colorScheme.primary)
+                                            }
                                             IconButton(onClick = { cloudVm?.adminDeleteGlobalQuiz(item.cloudId) }) {
                                                 Icon(Icons.Rounded.Delete, contentDescription = "حذف المسابقة عالمياً", tint = MaterialTheme.colorScheme.error)
                                             }
@@ -1118,6 +1214,12 @@ fun AdminScreen(
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Text("الأسئلة ($qCount)")
+                                    }
+                                    IconButton(
+                                        onClick = { editingQuiz = q },
+                                        modifier = Modifier.testTag("edit_local_quiz_${q.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "تعديل المسابقة", tint = MaterialTheme.colorScheme.primary)
                                     }
                                     IconButton(onClick = { vm.adminDeleteQuiz(q.id, selectedRole) }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "حذف المسابقة", tint = MaterialTheme.colorScheme.error)
@@ -1366,46 +1468,115 @@ fun AdminScreen(
         )
     }
 
-    // Manage Existing Quiz Questions Dialog (view / add / delete) — supports BOTH cloud global quizzes and local quizzes
+    // Manage Existing Quiz Questions Dialog (view / add / edit / delete) — supports BOTH cloud global quizzes and local quizzes
     managingQuiz?.let { quiz ->
         val matchedCloudQuiz = cloudGlobalQuizzes.firstOrNull { it.quiz.id == quiz.id }
+        val activeQuizMeta = matchedCloudQuiz?.quiz ?: quizzes.firstOrNull { it.id == quiz.id } ?: quiz
         val quizQuestions = if (matchedCloudQuiz != null) {
             matchedCloudQuiz.questions.map { it.second }
         } else {
             allQuestions.filter { it.quizId == quiz.id }
         }
-        var newQ by remember { mutableStateOf("") }
-        var o1 by remember { mutableStateOf("") }
-        var o2 by remember { mutableStateOf("") }
-        var o3 by remember { mutableStateOf("") }
-        var o4 by remember { mutableStateOf("") }
-        var exp by remember { mutableStateOf("") }
-        var ans by remember { mutableIntStateOf(0) }
+        var editingLocalQ by remember(quiz.id) { mutableStateOf<QuizQuestionEntity?>(null) }
+        var editingCloudQId by remember(quiz.id) { mutableStateOf<String?>(null) }
+        var newQ by remember(quiz.id) { mutableStateOf("") }
+        var o1 by remember(quiz.id) { mutableStateOf("") }
+        var o2 by remember(quiz.id) { mutableStateOf("") }
+        var o3 by remember(quiz.id) { mutableStateOf("") }
+        var o4 by remember(quiz.id) { mutableStateOf("") }
+        var exp by remember(quiz.id) { mutableStateOf("") }
+        var ans by remember(quiz.id) { mutableIntStateOf(0) }
+        val isEditingExistingQ = editingLocalQ != null || editingCloudQId != null
+
+        fun clearQuestionForm() {
+            editingLocalQ = null
+            editingCloudQId = null
+            newQ = ""; o1 = ""; o2 = ""; o3 = ""; o4 = ""; exp = ""; ans = 0
+        }
 
         AlertDialog(
             onDismissRequest = { managingQuiz = null },
-            title = { Text("أسئلة مسابقة: ${quiz.title} (${quizQuestions.size})", fontWeight = FontWeight.Bold) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "أسئلة مسابقة: ${activeQuizMeta.title} (${quizQuestions.size})",
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            if (matchedCloudQuiz != null) {
+                                editingCloudQuiz = matchedCloudQuiz
+                            } else {
+                                editingQuiz = activeQuizMeta
+                            }
+                        },
+                        modifier = Modifier.testTag("mq_edit_quiz_meta_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = "تعديل بيانات المسابقة",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
             text = {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(quizQuestions, key = { "mq_${it.id}" }) { qq ->
-                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                        val qCloudId = matchedCloudQuiz?.questions?.firstOrNull { it.second.id == qq.id }?.first
+                        val isRowEditing = (editingLocalQ?.id == qq.id) || (qCloudId != null && editingCloudQId == qCloudId)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isRowEditing) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(qq.questionText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                                     Text("الصحيح: خيار ${qq.correctIndex + 1}", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
                                 }
+                                IconButton(
+                                    onClick = {
+                                        if (matchedCloudQuiz != null) {
+                                            editingCloudQId = qCloudId
+                                            editingLocalQ = null
+                                        } else {
+                                            editingLocalQ = qq
+                                            editingCloudQId = null
+                                        }
+                                        newQ = qq.questionText
+                                        o1 = qq.optionA
+                                        o2 = qq.optionB
+                                        o3 = qq.optionC
+                                        o4 = qq.optionD
+                                        exp = qq.explanation
+                                        ans = qq.correctIndex.coerceIn(0, 3)
+                                    },
+                                    modifier = Modifier.testTag("mq_edit_q_${qq.id}")
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "تعديل السؤال", tint = MaterialTheme.colorScheme.primary)
+                                }
                                 IconButton(onClick = {
                                     if (matchedCloudQuiz != null) {
-                                        val qCloudId = matchedCloudQuiz.questions.firstOrNull { it.second.id == qq.id }?.first
                                         if (qCloudId != null && isLiveCloudAdmin) {
                                             cloudVm?.adminDeleteGlobalQuizQuestion(qCloudId)
                                         }
                                     } else {
                                         vm.adminDeleteQuizQuestion(qq.id, selectedRole)
                                     }
+                                    if (isRowEditing) clearQuestionForm()
                                 }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف السؤال", tint = MaterialTheme.colorScheme.error)
                                 }
@@ -1415,7 +1586,12 @@ fun AdminScreen(
                     item(key = "mq_add_form") {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("إضافة سؤال جديد لهذه المسابقة:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (isEditingExistingQ) "تعديل السؤال المحدد:" else "إضافة سؤال جديد لهذه المسابقة:",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isEditingExistingQ) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
                             OutlinedTextField(value = newQ, onValueChange = { newQ = it }, label = { Text("نص السؤال") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = o1, onValueChange = { o1 = it }, label = { Text("خيار ١") }, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = o2, onValueChange = { o2 = it }, label = { Text("خيار ٢") }, modifier = Modifier.fillMaxWidth())
@@ -1427,25 +1603,61 @@ fun AdminScreen(
                                     FilterChip(selected = ans == i, onClick = { ans = i }, label = { Text("${i + 1}") }, modifier = Modifier.heightIn(min = 48.dp))
                                 }
                             }
-                            Button(
-                                onClick = {
-                                    if (matchedCloudQuiz != null && isLiveCloudAdmin) {
-                                        cloudVm?.adminAddGlobalQuizQuestion(
-                                            quizCloudId = matchedCloudQuiz.cloudId,
-                                            questionText = newQ,
-                                            options = listOf(o1, o2, o3, o4),
-                                            correctIndex = ans,
-                                            explanation = exp
-                                        )
-                                    } else {
-                                        vm.adminAddQuestionToQuiz(quiz.id, newQ, listOf(o1, o2, o3, o4), ans, exp, selectedRole)
-                                    }
-                                    newQ = ""; o1 = ""; o2 = ""; o3 = ""; o4 = ""; exp = ""; ans = 0
-                                },
-                                enabled = newQ.isNotBlank() && o1.isNotBlank() && o2.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(if (matchedCloudQuiz != null) "إضافة السؤال لكل الحسابات" else "إضافة السؤال الآن")
+                                Button(
+                                    onClick = {
+                                        val opts = listOf(o1, o2, o3, o4)
+                                        if (matchedCloudQuiz != null && isLiveCloudAdmin) {
+                                            val editCId = editingCloudQId
+                                            if (editCId != null) {
+                                                cloudVm?.adminUpdateGlobalQuizQuestion(
+                                                    questionCloudId = editCId,
+                                                    quizCloudId = matchedCloudQuiz.cloudId,
+                                                    questionText = newQ,
+                                                    options = opts,
+                                                    correctIndex = ans,
+                                                    explanation = exp
+                                                )
+                                            } else {
+                                                cloudVm?.adminAddGlobalQuizQuestion(
+                                                    quizCloudId = matchedCloudQuiz.cloudId,
+                                                    questionText = newQ,
+                                                    options = opts,
+                                                    correctIndex = ans,
+                                                    explanation = exp
+                                                )
+                                            }
+                                        } else {
+                                            val editLq = editingLocalQ
+                                            if (editLq != null) {
+                                                vm.adminUpdateQuizQuestion(editLq, newQ, opts, ans, exp, selectedRole)
+                                            } else {
+                                                vm.adminAddQuestionToQuiz(quiz.id, newQ, opts, ans, exp, selectedRole)
+                                            }
+                                        }
+                                        clearQuestionForm()
+                                    },
+                                    enabled = newQ.isNotBlank() && o1.isNotBlank() && o2.isNotBlank(),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("mq_save_question_btn")
+                                ) {
+                                    Text(
+                                        when {
+                                            isEditingExistingQ && matchedCloudQuiz != null -> "حفظ التعديل للجميع"
+                                            isEditingExistingQ -> "حفظ تعديل السؤال"
+                                            matchedCloudQuiz != null -> "إضافة السؤال لكل الحسابات"
+                                            else -> "إضافة السؤال الآن"
+                                        }
+                                    )
+                                }
+                                if (isEditingExistingQ) {
+                                    OutlinedButton(
+                                        onClick = { clearQuestionForm() },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) { Text("إلغاء") }
+                                }
                             }
                         }
                     }
@@ -1453,6 +1665,102 @@ fun AdminScreen(
             },
             confirmButton = {
                 TextButton(onClick = { managingQuiz = null }) { Text("إغلاق") }
+            }
+        )
+    }
+
+    // Edit Whole Local Quiz Metadata Dialog
+    editingQuiz?.let { q ->
+        EditQuizMetadataDialog(
+            dialogTitle = "تعديل المسابقة",
+            initialTitle = q.title,
+            initialCategory = q.categoryLabel,
+            initialRewardXp = q.rewardXp,
+            initialSecondsPerQuestion = q.durationSecondsPerQuestion,
+            onDismiss = { editingQuiz = null },
+            onSave = { newTitle, newCategory, newXp, newSeconds ->
+                vm.adminUpdateQuiz(q, newTitle, newCategory, newXp, newSeconds, selectedRole)
+                editingQuiz = null
+            }
+        )
+    }
+
+    // Edit Whole Cloud Global Quiz Metadata Dialog
+    editingCloudQuiz?.let { item ->
+        EditQuizMetadataDialog(
+            dialogTitle = "تعديل المسابقة العالمية",
+            initialTitle = item.quiz.title,
+            initialCategory = item.quiz.categoryLabel,
+            initialRewardXp = item.quiz.rewardXp,
+            initialSecondsPerQuestion = item.quiz.durationSecondsPerQuestion,
+            onDismiss = { editingCloudQuiz = null },
+            onSave = { newTitle, newCategory, newXp, newSeconds ->
+                if (isLiveCloudAdmin) {
+                    cloudVm?.adminUpdateGlobalQuiz(item.cloudId, newTitle, newCategory, newXp, newSeconds)
+                }
+                editingCloudQuiz = null
+            }
+        )
+    }
+
+    // Edit Local Daily Program Post / Question Dialog
+    editingDailyPost?.let { post ->
+        EditDailyProgramPostDialog(
+            dialogTitle = "تعديل بند البرنامج اليومي",
+            typeKey = post.typeKey,
+            initialTitle = post.title,
+            initialContent = post.content,
+            initialSecondary = post.secondaryText,
+            initialOptions = post.optionsPipe.split("|").map { it.trim() },
+            initialCorrectIndex = post.correctIndex,
+            initialTargetCount = post.targetCount,
+            showTargetCount = post.typeKey == "dhikr_3x",
+            onDismiss = { editingDailyPost = null },
+            onSave = { newTitle, newContent, newSecondary, newOpts, newCorrect, newTarget ->
+                vm.adminUpdateDailyPost(
+                    post = post,
+                    typeKey = post.typeKey,
+                    title = newTitle,
+                    content = newContent,
+                    secondaryText = newSecondary,
+                    optionsPipe = newOpts.joinToString("|"),
+                    correctIndex = if (newCorrect >= 0) newCorrect else 0,
+                    targetCount = newTarget,
+                    role = selectedRole
+                )
+                editingDailyPost = null
+            }
+        )
+    }
+
+    // Edit Cloud Global Daily Program Post / Question Dialog
+    editingCloudDailyPost?.let { cp ->
+        val decodedOpts = com.example.data.cloud.CloudQuizCodec.decodeOptions(cp.optionsJson)
+        EditDailyProgramPostDialog(
+            dialogTitle = "تعديل المنشور العالمي",
+            typeKey = cp.sectionKey,
+            initialTitle = cp.title,
+            initialContent = cp.body,
+            initialSecondary = cp.answerText.ifBlank { cp.subtitle },
+            initialOptions = decodedOpts,
+            initialCorrectIndex = cp.correctOptionIndex.coerceAtLeast(0),
+            onDismiss = { editingCloudDailyPost = null },
+            onSave = { newTitle, newContent, newSecondary, newOpts, newCorrect, _ ->
+                if (isLiveCloudAdmin) {
+                    val isQ = cp.sectionKey == "quiz_religion" || cp.sectionKey == "quiz_general"
+                    cloudVm?.adminUpdateDailyProgramPost(
+                        postId = cp.id,
+                        sectionKey = cp.sectionKey,
+                        title = newTitle,
+                        body = newContent,
+                        subtitle = newSecondary,
+                        optionsJson = if (isQ) com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(newOpts) else "",
+                        correctIndex = if (isQ) newCorrect else -1,
+                        answerText = newSecondary,
+                        sortOrder = cp.sortOrder
+                    )
+                }
+                editingCloudDailyPost = null
             }
         )
     }

@@ -923,12 +923,29 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         }
 
         if (isAdhanTime) {
+            val reqId = intent.getIntExtra("id", 6000)
             val prayerLabel = intent.getStringExtra("prayerLabel") ?: "الصلاة"
             val prayerTimeText = intent.getStringExtra("prayerTimeText").orEmpty()
             val muadhinId = intent.getStringExtra("muadhinId") ?: "makkah"
             val muadhinName = intent.getStringExtra("muadhinName") ?: "أذان الحرم المكي"
             val adhanUrl = intent.getStringExtra("adhanUrl") ?: "https://cdn.aladhan.com/audio/adhans/a1.mp3"
             val fallbackUrl = intent.getStringExtra("fallbackUrl") ?: "https://cdn.aladhan.com/audio/adhans/a2.mp3"
+
+            // Immediately re-arm tomorrow's Adhan alarm (+24h) so Adhan keeps firing even if the app isn't reopened
+            if (reqId in 6000..6010) {
+                val nextTrigger = System.currentTimeMillis() + 24L * 60L * 60_000L
+                ReminderNotifier.scheduleExactAdhanAlarm(
+                    context = context,
+                    requestCode = reqId,
+                    triggerAtMillis = nextTrigger,
+                    prayerLabel = prayerLabel,
+                    prayerTimeText = prayerTimeText,
+                    muadhinName = muadhinName,
+                    adhanUrl = adhanUrl,
+                    fallbackUrl = fallbackUrl,
+                    muadhinId = muadhinId
+                )
+            }
 
             // Wake screen right away before starting foreground service
             runCatching {
