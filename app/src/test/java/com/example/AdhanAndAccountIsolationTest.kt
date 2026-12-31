@@ -666,7 +666,88 @@ class AdhanAndAccountIsolationTest {
         assertEquals(1, q.correctIndex)
         assertEquals("فُرض في شهر شعبان من السنة الثانية للهجرة", q.explanation)
     }
+
+    @Test
+    fun `fajr wake window opens 30 minutes before fajr and handles midnight wraparound`() {
+        val fajr5am = 5 * 60
+        val sunrise630 = 6 * 60 + 30
+        val openMin = com.example.notifications.FajrWakeHelper.windowOpenMinute(fajr5am)
+        assertEquals(4 * 60 + 30, openMin)
+
+        // 04:29 closed, 04:30 open, 05:15 open, 06:29 open, 06:30 closed
+        assertEquals(false, com.example.notifications.FajrWakeHelper.isMinuteInWindow(4 * 60 + 29, openMin, sunrise630))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(4 * 60 + 30, openMin, sunrise630))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(5 * 60 + 15, openMin, sunrise630))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(6 * 60 + 29, openMin, sunrise630))
+        assertEquals(false, com.example.notifications.FajrWakeHelper.isMinuteInWindow(6 * 60 + 30, openMin, sunrise630))
+
+        // Midnight wraparound: Fajr 00:15 -> opens 23:45 previous evening, sunrise 01:45
+        val fajrLate = 15
+        val sunriseLate = 105
+        val openLate = com.example.notifications.FajrWakeHelper.windowOpenMinute(fajrLate)
+        assertEquals(23 * 60 + 45, openLate)
+        assertEquals(false, com.example.notifications.FajrWakeHelper.isMinuteInWindow(23 * 60 + 44, openLate, sunriseLate))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(23 * 60 + 45, openLate, sunriseLate))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(23 * 60 + 55, openLate, sunriseLate))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(10, openLate, sunriseLate))
+        assertEquals(true, com.example.notifications.FajrWakeHelper.isMinuteInWindow(104, openLate, sunriseLate))
+        assertEquals(false, com.example.notifications.FajrWakeHelper.isMinuteInWindow(105, openLate, sunriseLate))
+    }
+
+    @Test
+    fun `cloud dhikr codec round trips metadata and produces stable negative id`() {
+        val meta = com.example.data.cloud.CloudQuizCodec.encodeDhikrMeta(
+            categoryKey = "morning",
+            categoryLabel = "أذكار الصباح",
+            targetCount = 33
+        )
+        val post = com.example.data.cloud.CloudDailyProgramPost(
+            id = "dhikr_doc_1",
+            sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_DHIKR,
+            title = "فضل التسبيح",
+            subtitle = meta,
+            body = "سبحان الله وبحمده",
+            answerText = "رواه البخاري ومسلم"
+        )
+        val extracted = com.example.data.cloud.CloudQuizCodec.extractGlobalAdhkar(listOf(post))
+        assertEquals(1, extracted.size)
+        val item = extracted.single()
+        assertEquals("dhikr_doc_1", item.cloudId)
+        assertTrue("Global dhikr id must be negative to avoid Room collision", item.entity.id < 0)
+        assertEquals(com.example.data.cloud.CloudQuizCodec.stableNegId("dhikr_doc_1"), item.entity.id)
+        assertEquals("morning", item.entity.categoryKey)
+        assertEquals("أذكار الصباح", item.entity.categoryLabel)
+        assertEquals(33, item.entity.targetCount)
+        assertEquals("سبحان الله وبحمده", item.entity.text)
+        assertEquals("رواه البخاري ومسلم", item.entity.reference)
+        assertEquals("فضل التسبيح", item.entity.benefit)
+    }
+
+    @Test
+    fun `wake alarm tone uri and label persist cleanly and default safely`() {
+        com.example.notifications.WakeAlarmService.saveAlarmTone(
+            context = context,
+            uriString = com.example.notifications.WakeAlarmService.TONE_PRESET_RINGTONE,
+            label = "رنين عالي"
+        )
+        assertEquals(
+            com.example.notifications.WakeAlarmService.TONE_PRESET_RINGTONE,
+            com.example.notifications.WakeAlarmService.getAlarmToneUri(context)
+        )
+        assertEquals(
+            "رنين عالي",
+            com.example.notifications.WakeAlarmService.getAlarmToneLabel(context)
+        )
+
+        // Blank values fall back to default alarm tone preset & label
+        com.example.notifications.WakeAlarmService.saveAlarmTone(context, "   ", "   ")
+        assertEquals(
+            com.example.notifications.WakeAlarmService.TONE_PRESET_ALARM,
+            com.example.notifications.WakeAlarmService.getAlarmToneUri(context)
+        )
+        assertEquals(
+            com.example.notifications.WakeAlarmService.DEFAULT_TONE_LABEL,
+            com.example.notifications.WakeAlarmService.getAlarmToneLabel(context)
+        )
+    }
 }
-
-
-

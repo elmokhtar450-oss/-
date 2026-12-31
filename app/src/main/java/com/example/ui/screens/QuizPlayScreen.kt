@@ -18,8 +18,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.testTag
 import com.example.data.local.QuizEntity
 import com.example.data.local.QuizQuestionEntity
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.GlobalRefreshContainer
 import com.example.ui.components.GlobalRefreshIconButton
@@ -36,18 +38,23 @@ fun QuizPlayScreen(
     vm: SohbaViewModel,
     quiz: QuizEntity,
     questions: List<QuizQuestionEntity>,
+    quizKey: String = "local_${quiz.id}",
+    cloudVm: CloudSyncViewModel? = null,
     onExit: () -> Unit
 ) {
     BackHandler(onBack = onExit)
     val isRefreshing by vm.isRefreshing.collectAsState()
+    val prefs by vm.prefs.collectAsState()
+    val savedResult = remember(quizKey, prefs.activeUid) { vm.getCompletedQuizResult(quizKey) }
 
     var qIndex by remember { mutableIntStateOf(0) }
     var selectedOption by remember(qIndex) { mutableStateOf<Int?>(null) }
     var locked by remember(qIndex) { mutableStateOf(false) }
-    var score by remember { mutableIntStateOf(0) }
+    var score by remember { mutableIntStateOf(savedResult?.first ?: 0) }
     var timeLeft by remember(qIndex) { mutableIntStateOf(quiz.durationSecondsPerQuestion) }
-    var finished by remember { mutableStateOf(false) }
-    var earnedXp by remember { mutableIntStateOf(0) }
+    var finished by remember(savedResult) { mutableStateOf(savedResult != null) }
+    var submitted by remember(savedResult) { mutableStateOf(savedResult != null) }
+    var earnedXp by remember { mutableIntStateOf(savedResult?.third ?: 0) }
 
     val currentQ = questions.getOrNull(qIndex)
 
@@ -98,16 +105,19 @@ fun QuizPlayScreen(
                 Spacer(Modifier.height(16.dp))
                 Text("أحسنت! انتهت المسابقة", fontFamily = AmiriFontFamily, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Text("النتيجة: $score من ${questions.size}", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+                Text("النتيجة: $score من ${savedResult?.second?.takeIf { it > 0 } ?: questions.size}", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(8.dp))
                 Text("حصلت على +$earnedXp نقطة أُضيفت لترتيبك", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Text("تم تسجيل محاولتك الوحيدة لهذا الحساب ✓", style = MaterialTheme.typography.bodySmall, color = MosqueEmerald)
                 Spacer(Modifier.height(28.dp))
-                Button(onClick = onExit, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Button(onClick = onExit, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("quiz_exit_btn")) {
                     Text("العودة إلى المسابقات")
                 }
             }
         } else {
-            val options = listOf(currentQ.optionA, currentQ.optionB, currentQ.optionC, currentQ.optionD)
+            val indexedOptions = listOf(currentQ.optionA, currentQ.optionB, currentQ.optionC, currentQ.optionD)
+                .mapIndexedNotNull { idx, text -> text.trim().takeIf { it.isNotEmpty() }?.let { idx to it } }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -152,7 +162,7 @@ fun QuizPlayScreen(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        options.forEachIndexed { idx, optText ->
+                        indexedOptions.forEach { (idx, optText) ->
                             val isSelected = selectedOption == idx
                             val isCorrect = idx == currentQ.correctIndex
                             val bg = when {
@@ -210,15 +220,28 @@ fun QuizPlayScreen(
                     onClick = {
                         if (qIndex < questions.lastIndex) {
                             qIndex += 1
-                        } else {
-                            vm.finishQuiz(quiz, score, questions.size) { xp ->
+                        } else if (!submitted) {
+                            submitted = true
+                            val wasAlreadyDone = vm.hasCompletedQuiz(quizKey)
+                            vm.finishQuiz(quiz, score, questions.size, quizKey) { xp ->
                                 earnedXp = xp
                                 finished = true
+                                if (!wasAlreadyDone) {
+                                    cloudVm?.submitCloudQuizAttempt(
+                                        quizKey = quizKey,
+                                        quizTitle = quiz.title,
+                                        categoryLabel = quiz.categoryLabel,
+                                        score = score,
+                                        total = questions.size,
+                                        earnedXp = xp,
+                                        isGlobalQuiz = quiz.id < 0 || quizKey.startsWith("cloud_")
+                                    )
+                                }
                             }
                         }
                     },
-                    enabled = locked,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    enabled = locked && !submitted,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("quiz_submit_btn")
                 ) {
                     Text(if (qIndex < questions.lastIndex) "السؤال التالي" else "عرض النتيجة")
                 }

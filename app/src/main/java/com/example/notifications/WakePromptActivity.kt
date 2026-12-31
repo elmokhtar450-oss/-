@@ -104,25 +104,39 @@ class WakePromptActivity : ComponentActivity() {
                         // Stop the looping alarm sound, vibration, and TTS immediately
                         WakeAlarmService.stop(this@WakePromptActivity)
                         if (mode == MODE_URGENT_ALARM || mode == MODE_WAKE_PING) {
-                            // One-time-only lock for today + mark request as "خلاص صحي ✓"
-                            FajrWakeHelper.markAwakeAndSyncCloud(
-                                context = this@WakePromptActivity,
-                                pingDocId = docId,
-                                replyStatus = if (status == "prayed") "prayed" else "awake"
-                            )
-                            Toast.makeText(
-                                this@WakePromptActivity,
-                                if (status == "prayed") "تقبل الله صلاة الفجر ✓" else "تم إطفاء المنبه ✓",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            if (status == "awake" || status == "prayed") {
+                                // One-time-only lock for today + mark request as "خلاص صحي ✓"
+                                FajrWakeHelper.markAwakeAndSyncCloud(
+                                    context = this@WakePromptActivity,
+                                    pingDocId = docId,
+                                    replyStatus = status
+                                )
+                                Toast.makeText(
+                                    this@WakePromptActivity,
+                                    if (status == "prayed") "تقبل الله صلاة الفجر ✓" else "تم إطفاء المنبه ✓",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                // "sleeping" — notify sender WITHOUT locking awake today
+                                if (docId.isNotBlank()) {
+                                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                        runCatching { cloudRepo.replyWakeupPing(docId, "sleeping") }
+                                    }
+                                }
+                                Toast.makeText(
+                                    this@WakePromptActivity,
+                                    "تم إبلاغ الصحبة إنك لسه نايم شوية 😴",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                             finish()
                         } else {
-                            scope.launch {
-                                if (mode == MODE_PRAYER_REMINDER && docId.isNotBlank() && status == "prayed") {
-                                    cloudRepo.markReminderPrayed(docId)
+                            if (mode == MODE_PRAYER_REMINDER && docId.isNotBlank() && status == "prayed") {
+                                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                    runCatching { cloudRepo.markReminderPrayed(docId) }
                                 }
-                                finish()
                             }
+                            finish()
                         }
                     },
                     onDismiss = {

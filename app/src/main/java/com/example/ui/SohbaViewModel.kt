@@ -42,7 +42,11 @@ sealed class SubScreen {
     data object Qibla : SubScreen()
     data object PrayerReminders : SubScreen()
     data object Admin : SubScreen()
-    data class QuizPlay(val quiz: QuizEntity, val questions: List<QuizQuestionEntity>) : SubScreen()
+    data class QuizPlay(
+        val quiz: QuizEntity,
+        val questions: List<QuizQuestionEntity>,
+        val quizKey: String = "local_${quiz.id}"
+    ) : SubScreen()
     data class WirdReader(
         val startPage: Int,
         val endPage: Int,
@@ -178,6 +182,9 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _quizAttemptsTick = MutableStateFlow(0)
+    val quizAttemptsTick: StateFlow<Int> = _quizAttemptsTick.asStateFlow()
+
     private val _requestedAdhkarMode = MutableStateFlow<Int?>(null)
     val requestedAdhkarMode: StateFlow<Int?> = _requestedAdhkarMode.asStateFlow()
 
@@ -240,9 +247,13 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             // Keep exact Adhan alarms, auto-Fajr wake, weekly fasting & adhkar synced whenever prefs change
             prefs.distinctUntilChanged { old, new ->
                 old.cityId == new.cityId &&
+                    old.useGps == new.useGps &&
+                    old.gpsLat == new.gpsLat &&
+                    old.gpsLon == new.gpsLon &&
                     old.calculationMethod == new.calculationMethod &&
                     old.selectedMuadhinId == new.selectedMuadhinId &&
                     old.prayerNotificationsEnabled == new.prayerNotificationsEnabled &&
+                    old.preAdhanMinutes == new.preAdhanMinutes &&
                     old.prayerReminderFajr == new.prayerReminderFajr &&
                     old.prayerReminderDhuhr == new.prayerReminderDhuhr &&
                     old.prayerReminderAsr == new.prayerReminderAsr &&
@@ -251,31 +262,24 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                     old.autoFajrWakeEnabled == new.autoFajrWakeEnabled &&
                     old.autoFajrWakeMinutesBefore == new.autoFajrWakeMinutesBefore &&
                     old.autoFajrWakeDurationMinutes == new.autoFajrWakeDurationMinutes &&
+                    old.autoFajrWakeToneUri == new.autoFajrWakeToneUri &&
                     old.adhkarRemindersEnabled == new.adhkarRemindersEnabled &&
                     old.fastingRemindersEnabled == new.fastingRemindersEnabled &&
                     old.halfHourDhikrEnabled == new.halfHourDhikrEnabled
             }.collect { p ->
                 com.example.notifications.WakeAlarmService.saveDurationMinutes(app, p.autoFajrWakeDurationMinutes)
+                com.example.notifications.WakeAlarmService.saveAlarmTone(
+                    app,
+                    p.autoFajrWakeToneUri,
+                    p.autoFajrWakeToneLabel
+                )
+                ReminderNotifier.ensureChannels(app)
                 precacheMuadhinAudio(p.selectedMuadhinId)
-                // Auto Fajr wake alarm (configurable minutes before Fajr, default ON & 10 min)
-                if (p.autoFajrWakeEnabled) {
-                    schedule.value.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
-                        ReminderNotifier.scheduleAutoFajrWakeAlarm(app, fajrMin, p.autoFajrWakeMinutesBefore)
-                    }
-                } else {
-                    ReminderNotifier.cancelAutoFajrWakeAlarm(app)
-                }
-                scheduleAllExactAdhanAlarms()
-                if (p.halfHourDhikrEnabled) {
-                    ReminderNotifier.scheduleHalfHourDhikr(app, 0)
-                } else {
-                    ReminderNotifier.cancelHalfHourDhikr(app)
-                }
-                if (p.fastingRemindersEnabled) {
-                    ReminderNotifier.scheduleBothFastingReminders(app)
-                } else {
-                    ReminderNotifier.cancelBothFastingReminders(app)
-                }
+                // Single unified scheduler using exact computed schedule for `p` (never stale Cairo default)
+                scheduleAllExactAdhanAlarms(
+                    overridePrefs = p,
+                    resetHalfHourTimer = false
+                )
             }
         }
     }
@@ -325,10 +329,13 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             sched.timesMinutes[PrayerType.FAJR]?.let { fajrMin ->
                 val minutesBefore = p.autoFajrWakeMinutesBefore.coerceIn(5, 60)
                 val wakeMin = ((fajrMin - minutesBefore) % 1440 + 1440) % 1440
-                val wakeKey = "${today}_auto_fajr_wake"
-                if (nowMin == wakeMin && lastAutoFajrWakeKey != wakeKey && !FajrWakeHelper.isAwakeToday(app, today)) {
+                val activeUid = p.activeUid.ifBlank { "local" }
+                val wakeKey = "${activeUid}_${today}_auto_fajr_wake"
+                if (nowMin == wakeMin && lastAutoFajrWakeKey != wakeKey && !FajrWakeHelper.isAwakeTodayForUid(app, activeUid, today)) {
                     lastAutoFajrWakeKey = wakeKey
-                    ReminderNotifier.scheduleAutoFajrWakeAlarm(app, fajrMin, minutesBefore)
+                    val tomorrowFajrMin = ReminderNotifier.computePrayerSchedule(p, dayOffset = 1)
+                        .timesMinutes[PrayerType.FAJR] ?: fajrMin
+                    ReminderNotifier.scheduleAutoFajrWakeAlarm(app, tomorrowFajrMin, minutesBefore)
                     WakeAlarmService.start(
                         context = app,
                         docId = "",
@@ -396,9 +403,13 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun scheduleAllExactAdhanAlarms(overrideMuadhinId: String? = null) {
-        val p = prefs.value
-        val sched = schedule.value
+    fun scheduleAllExactAdhanAlarms(
+        overrideMuadhinId: String? = null,
+        overridePrefs: UserPrefsState? = null,
+        resetHalfHourTimer: Boolean = false
+    ) {
+        val p = overridePrefs ?: prefs.value
+        val sched = ReminderNotifier.computePrayerSchedule(p, dayOffset = 0)
         val muadhin = AdhanAudioResolver.muadhinFor(overrideMuadhinId ?: p.selectedMuadhinId)
         val fallback = if (muadhin.id == "makkah") {
             "https://cdn.aladhan.com/audio/adhans/a2.mp3"
@@ -490,8 +501,38 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        if (p.adhkarRemindersEnabled) {
+            listOf(
+                Triple(1501, 8 * 60 + 30, "ذكر الصباح • سُبْحَانَ اللَّهِ وَبِحَمْدِهِ"),
+                Triple(1502, 13 * 60 + 30, "ذكر الظهر • الْحَمْدُ لِلَّهِ حَمْدًا كَثِيرًا"),
+                Triple(1503, 19 * 60 + 0, "ذكر المساء • اللَّهُمَّ صَلِّ عَلَى نَبِيِّنَا مُحَمَّدٍ")
+            ).forEach { (reqId, minOfDay, title) ->
+                ReminderNotifier.scheduleDailyClockAlarm(
+                    context = app,
+                    requestCode = reqId,
+                    targetMinOfDay = minOfDay,
+                    title = title,
+                    body = "دقيقة واحدة تملأ ميزانك بالحسنات — افتح التطبيق وسبّح الآن 🤍"
+                )
+            }
+            ReminderNotifier.scheduleSingleWeeklyReminder(
+                context = app,
+                requestCode = 1305,
+                dayOfWeek = Calendar.FRIDAY,
+                hour = 9,
+                minute = 0,
+                title = "جمعة مباركة 🌿 أكثروا من الصلاة على النبي ﷺ",
+                body = "اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ • لا تنسَ سورة الكهف والدعاء في ساعة الإجابة"
+            )
+        } else {
+            listOf(1501, 1502, 1503, 1305).forEach { ReminderNotifier.cancelAlarm(app, it) }
+        }
         if (p.halfHourDhikrEnabled) {
-            ReminderNotifier.scheduleHalfHourDhikr(app)
+            ReminderNotifier.scheduleHalfHourDhikr(
+                app,
+                stepIndex = if (resetHalfHourTimer) 0 else -1,
+                onlyIfNotScheduled = !resetHalfHourTimer
+            )
         } else {
             ReminderNotifier.cancelHalfHourDhikr(app)
         }
@@ -525,9 +566,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, _ ->
                     ReminderNotifier.cancelAlarm(app, 6000 + idx)
                     ReminderNotifier.cancelAlarm(app, 1100 + idx)
-                    ReminderNotifier.cancelAlarm(app, 6200 + idx)
                 }
-                ReminderNotifier.cancelAlarm(app, 6300)
                 _toastMessage.value = "تم تعطيل تذكير كل الصلوات"
             }
         }
@@ -561,14 +600,25 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAutoFajrWakeTone(uriString: String, label: String) {
+        viewModelScope.launch {
+            val safeUri = uriString.trim().ifBlank { com.example.notifications.WakeAlarmService.TONE_PRESET_ALARM }
+            val safeLabel = label.trim().ifBlank { com.example.notifications.WakeAlarmService.DEFAULT_TONE_LABEL }
+            com.example.notifications.WakeAlarmService.saveAlarmTone(app, safeUri, safeLabel)
+            repo.prefs.setAutoFajrWakeTone(safeUri, safeLabel)
+            _toastMessage.value = "تم اختيار نغمة منبه الفجر: $safeLabel ✓"
+        }
+    }
+
     fun setAdhkarRemindersEnabled(enabled: Boolean) {
         viewModelScope.launch {
             val p = prefs.value
             repo.prefs.setNotificationPrefs(p.prayerNotificationsEnabled, enabled, p.fastingRemindersEnabled)
             if (enabled) {
+                scheduleAllExactAdhanAlarms()
                 scheduleThreeTimesDhikrReminders()
             } else {
-                listOf(1501, 1502, 1503, 6300).forEach { ReminderNotifier.cancelAlarm(app, it) }
+                listOf(1501, 1502, 1503, 6300, 6301, 1305).forEach { ReminderNotifier.cancelAlarm(app, it) }
                 PrayerType.entries.filter { it.isTrackable }.forEachIndexed { idx, _ ->
                     ReminderNotifier.cancelAlarm(app, 6200 + idx)
                 }
@@ -739,6 +789,70 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         return answeredPrefs.getBoolean("${uid}_$key", false)
     }
 
+    fun isCloudTaskDoneToday(taskId: String): Boolean {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        return answeredPrefs.getBoolean("${uid}_${repo.todayKey()}_cloud_task_$taskId", false)
+    }
+
+    fun markCloudTaskDoneToday(taskId: String, xpReward: Int): Boolean {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        val key = "${uid}_${repo.todayKey()}_cloud_task_$taskId"
+        if (answeredPrefs.getBoolean(key, false)) return false
+        answeredPrefs.edit().putBoolean(key, true).apply()
+        awardBonusXp(xpReward.coerceAtLeast(5))
+        return true
+    }
+
+    fun getCloudDhikrCountToday(dhikrId: Int): Int {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        return answeredPrefs.getInt("${uid}_${repo.todayKey()}_cloud_dhikr_count_$dhikrId", 0)
+    }
+
+    fun recordCloudDhikrTap(dhikrId: Int, targetCount: Int): Int {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        val safeTarget = targetCount.coerceAtLeast(1)
+        val today = repo.todayKey()
+        val countKey = "${uid}_${today}_cloud_dhikr_count_$dhikrId"
+        val rewardedKey = "${uid}_${today}_cloud_dhikr_rewarded_$dhikrId"
+        val current = answeredPrefs.getInt(countKey, 0)
+        if (current >= safeTarget) return safeTarget
+        val next = (current + 1).coerceAtMost(safeTarget)
+        val editor = answeredPrefs.edit().putInt(countKey, next)
+        if (next == safeTarget && !answeredPrefs.getBoolean(rewardedKey, false)) {
+            editor.putBoolean(rewardedKey, true)
+            editor.apply()
+            awardBonusXp(5)
+            _toastMessage.value = "أحسنت! أتممت الذكر (+٥ نقاط) 🤍"
+        } else {
+            editor.apply()
+            if (next == safeTarget) {
+                _toastMessage.value = "أحسنت! أتممت الذكر 🤍"
+            }
+        }
+        return next
+    }
+
+    fun resetCloudDhikrCategoryToday(dhikrIds: List<Int>) {
+        if (dhikrIds.isEmpty()) return
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        val today = repo.todayKey()
+        val editor = answeredPrefs.edit()
+        dhikrIds.forEach { id ->
+            editor.putInt("${uid}_${today}_cloud_dhikr_count_$id", 0)
+        }
+        editor.apply()
+    }
+
+    fun getSavedCloudPostAnswer(key: String): Int {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        return answeredPrefs.getInt("${uid}_post_answer_$key", -1)
+    }
+
+    fun saveCloudPostAnswer(key: String, idx: Int) {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        answeredPrefs.edit().putInt("${uid}_post_answer_$key", idx).apply()
+    }
+
     fun recordQuestionAnswerXp(
         key: String,
         selectedIndex: Int,
@@ -812,6 +926,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
                 _syncedLocalUid.value = null
                 lastHydratedXpUid = null
                 repo.clearAllPrayerLogs()
+                repo.clearAllQuizAttempts()
                 repo.prefs.clearForNewAccount(uid)
                 val cloudProfile = runCatching { cloudRepo.fetchUserProfileOnce(uid) }.getOrNull()
                 if (cloudProfile != null && cloudProfile.profileCompleted) {
@@ -843,6 +958,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             if (actualPrefs.activeUid != uid) {
                 _syncedLocalUid.value = null
                 repo.clearAllPrayerLogs()
+                repo.clearAllQuizAttempts()
                 repo.prefs.clearForNewAccount(uid)
             }
             _syncedLocalUid.value = uid
@@ -860,6 +976,7 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _syncedLocalUid.value = null
             repo.clearAllPrayerLogs()
+            repo.clearAllQuizAttempts()
             com.example.data.cloud.CloudAuthHelper.signOutCloud(app)
             repo.prefs.logout()
             _subScreen.value = SubScreen.None
@@ -1112,26 +1229,182 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun quizKeyFor(quiz: QuizEntity, cloudId: String? = null): String =
+        if (!cloudId.isNullOrBlank()) "cloud_${cloudId.trim()}" else "local_${quiz.id}"
+
+    fun hasCompletedQuiz(quizKey: String): Boolean {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        return answeredPrefs.getBoolean("${uid}_quiz_done_$quizKey", false)
+    }
+
+    fun getCompletedQuizResult(quizKey: String): Triple<Int, Int, Int>? {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        if (!answeredPrefs.getBoolean("${uid}_quiz_done_$quizKey", false)) return null
+        val s = answeredPrefs.getInt("${uid}_quiz_score_$quizKey", 0)
+        val t = answeredPrefs.getInt("${uid}_quiz_total_$quizKey", 0)
+        val xp = answeredPrefs.getInt("${uid}_quiz_xp_$quizKey", 0)
+        return Triple(s, t, xp)
+    }
+
+    /**
+     * Hydrates server-side immutable quiz attempts into local per-uid locks so reinstalling
+     * the app or switching devices still enforces one attempt per account.
+     */
+    fun hydrateCompletedQuizzesFromCloud(
+        uid: String,
+        attempts: List<com.example.data.cloud.CloudQuizAttempt>
+    ) {
+        if (uid.isBlank() || attempts.isEmpty()) return
+        val editor = answeredPrefs.edit()
+        var changed = false
+        attempts.forEach { a ->
+            val key = a.quizKey.trim()
+            if (key.isEmpty()) return@forEach
+            val doneKey = "${uid}_quiz_done_$key"
+            if (!answeredPrefs.getBoolean(doneKey, false)) {
+                editor.putBoolean(doneKey, true)
+                    .putInt("${uid}_quiz_score_$key", a.score)
+                    .putInt("${uid}_quiz_total_$key", a.total)
+                    .putInt("${uid}_quiz_xp_$key", a.earnedXp)
+                changed = true
+            }
+        }
+        if (changed) {
+            editor.apply()
+            _quizAttemptsTick.value += 1
+        }
+    }
+
+    data class LocalQuizAttemptBackfill(
+        val quizKey: String,
+        val quizTitle: String,
+        val categoryLabel: String,
+        val score: Int,
+        val total: Int,
+        val earnedXp: Int,
+        val isGlobalQuiz: Boolean
+    )
+
+    fun getLocalCompletedQuizzesForBackfill(
+        uid: String,
+        cloudQuizzes: List<com.example.data.cloud.CloudGlobalQuizItem>,
+        alreadyInCloudKeys: Set<String>
+    ): List<LocalQuizAttemptBackfill> {
+        if (uid.isBlank()) return emptyList()
+        val result = mutableListOf<LocalQuizAttemptBackfill>()
+        val seenKeys = mutableSetOf<String>()
+
+        fun consider(
+            quizKey: String,
+            quizTitle: String,
+            categoryLabel: String,
+            isGlobalQuiz: Boolean
+        ) {
+            if (quizKey in alreadyInCloudKeys || !seenKeys.add(quizKey)) return
+            val doneKey = "${uid}_quiz_done_$quizKey"
+            if (!answeredPrefs.getBoolean(doneKey, false)) return
+            val score = answeredPrefs.getInt("${uid}_quiz_score_$quizKey", 0)
+            val total = answeredPrefs.getInt("${uid}_quiz_total_$quizKey", 0).coerceAtLeast(1)
+            val xp = answeredPrefs.getInt("${uid}_quiz_xp_$quizKey", 0).coerceIn(0, 5000)
+            result += LocalQuizAttemptBackfill(
+                quizKey = quizKey,
+                quizTitle = quizTitle.ifBlank { "مسابقة" },
+                categoryLabel = categoryLabel,
+                score = score.coerceIn(0, total),
+                total = total,
+                earnedXp = xp,
+                isGlobalQuiz = isGlobalQuiz
+            )
+        }
+
+        cloudQuizzes.forEach { item ->
+            consider(
+                quizKey = quizKeyFor(item.quiz, item.cloudId),
+                quizTitle = item.quiz.title,
+                categoryLabel = item.quiz.categoryLabel,
+                isGlobalQuiz = true
+            )
+        }
+
+        quizzes.value.forEach { localQuiz ->
+            consider(
+                quizKey = quizKeyFor(localQuiz),
+                quizTitle = localQuiz.title,
+                categoryLabel = localQuiz.categoryLabel,
+                isGlobalQuiz = localQuiz.id < 0
+            )
+        }
+
+        // Also cover any legacy local Room QuizAttemptEntity not yet keyed in answeredPrefs
+        quizAttempts.value.forEach { attempt ->
+            val key = if (attempt.quizId < 0) "cloud_legacy_${-attempt.quizId}" else "local_${attempt.quizId}"
+            if (key in alreadyInCloudKeys || !seenKeys.add(key)) return@forEach
+            val total = attempt.total.coerceAtLeast(1)
+            result += LocalQuizAttemptBackfill(
+                quizKey = key,
+                quizTitle = attempt.quizTitle.ifBlank { "مسابقة" },
+                categoryLabel = "",
+                score = attempt.score.coerceIn(0, total),
+                total = total,
+                earnedXp = attempt.earnedXp.coerceIn(0, 5000),
+                isGlobalQuiz = attempt.quizId < 0
+            )
+        }
+
+        return result
+    }
+
     fun startQuiz(quiz: QuizEntity) {
+        val key = quizKeyFor(quiz)
+        if (hasCompletedQuiz(key)) {
+            _toastMessage.value = "لقد أكملت هذه المسابقة من قبل — لكل حساب محاولة واحدة فقط ✓"
+            return
+        }
         viewModelScope.launch {
             val questions = repo.getQuizQuestions(quiz.id)
             if (questions.isEmpty()) {
                 _toastMessage.value = "لا توجد أسئلة في هذه المسابقة حالياً"
             } else {
-                _subScreen.value = SubScreen.QuizPlay(quiz, questions)
+                _subScreen.value = SubScreen.QuizPlay(quiz, questions, key)
             }
         }
     }
 
-    fun startCloudQuiz(quiz: QuizEntity, questions: List<QuizQuestionEntity>) {
+    fun startCloudQuiz(quiz: QuizEntity, questions: List<QuizQuestionEntity>, cloudId: String? = null) {
+        val key = quizKeyFor(quiz, cloudId)
+        if (hasCompletedQuiz(key)) {
+            _toastMessage.value = "لقد أكملت هذه المسابقة من قبل — لكل حساب محاولة واحدة فقط ✓"
+            return
+        }
         if (questions.isEmpty()) {
             _toastMessage.value = "لا توجد أسئلة في هذه المسابقة حالياً"
         } else {
-            _subScreen.value = SubScreen.QuizPlay(quiz, questions)
+            _subScreen.value = SubScreen.QuizPlay(quiz, questions, key)
         }
     }
 
-    fun finishQuiz(quiz: QuizEntity, score: Int, total: Int, onEarned: (Int) -> Unit) {
+    fun finishQuiz(
+        quiz: QuizEntity,
+        score: Int,
+        total: Int,
+        quizKey: String = quizKeyFor(quiz),
+        onEarned: (Int) -> Unit
+    ) {
+        val uid = prefs.value.activeUid.ifBlank { "local" }
+        val doneKey = "${uid}_quiz_done_$quizKey"
+        if (answeredPrefs.getBoolean(doneKey, false)) {
+            _toastMessage.value = "لقد أكملت هذه المسابقة من قبل — لكل حساب محاولة واحدة فقط ✓"
+            onEarned(0)
+            return
+        }
+        val expectedEarned = ((score.toFloat() / total.coerceAtLeast(1)) * quiz.rewardXp).toInt()
+        answeredPrefs.edit()
+            .putBoolean(doneKey, true)
+            .putInt("${uid}_quiz_score_$quizKey", score)
+            .putInt("${uid}_quiz_total_$quizKey", total)
+            .putInt("${uid}_quiz_xp_$quizKey", expectedEarned)
+            .apply()
+        _quizAttemptsTick.value += 1
         viewModelScope.launch {
             val earned = repo.saveQuizAttempt(quiz, score, total)
             onEarned(earned)
@@ -1209,7 +1482,6 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val triggerMs = System.currentTimeMillis() + (delayMinutes.coerceAtLeast(1L) * 60_000L)
         ReminderNotifier.schedulePrayerReminder(app, requestCode, triggerMs, title, body)
-        ReminderNotifier.showNotification(app, ReminderNotifier.CHANNEL_PRAYER, requestCode + 50, title, body)
         _toastMessage.value = toastMessage
     }
 
@@ -1260,28 +1532,15 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scheduleFajrWakeupAlarm(minutesBefore: Int) {
-        val sched = schedule.value
+        val safeMin = minutesBefore.coerceIn(5, 60)
+        val p = prefs.value
+        val sched = ReminderNotifier.computePrayerSchedule(p, dayOffset = 0)
         val fajrMin = sched.timesMinutes[PrayerType.FAJR] ?: (4 * 60 + 45)
-        val nowCal = Calendar.getInstance()
-        val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
-        var deltaMin = (fajrMin - minutesBefore) - nowMin
-        if (deltaMin <= 0) deltaMin += 1440
-        val triggerMs = System.currentTimeMillis() + deltaMin * 60_000L
-        ReminderNotifier.schedulePrayerReminder(
-            app,
-            1401,
-            triggerMs,
-            "⏰ نداء الفجر! يلا نصحي للصلاة",
-            "متبقي $minutesBefore دقيقة على أذان الفجر — قم وتوضأ واكتب للصحبة: أنا صاحي 🤍"
-        )
-        ReminderNotifier.showNotification(
-            app,
-            ReminderNotifier.CHANNEL_PRAYER,
-            1402,
-            "تم ضبط منبه صحية الفجر",
-            "سننبهك قبل أذان الفجر بـ $minutesBefore دقيقة إن شاء الله"
-        )
-        _toastMessage.value = "تم ضبط منبه الفجر قبل الأذان بـ $minutesBefore دقيقة"
+        viewModelScope.launch {
+            repo.prefs.setAutoFajrWakeSettings(true, safeMin)
+        }
+        ReminderNotifier.scheduleAutoFajrWakeAlarm(app, fajrMin, safeMin)
+        _toastMessage.value = "تم ضبط منبه الفجر قبل الأذان بـ $safeMin دقيقة ✓"
     }
 
     fun scheduleThreeTimesDhikrReminders() {
@@ -1395,8 +1654,8 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
             val existing = fajrWakeups.value.firstOrNull { it.personName == name }
             if (existing == null) {
                 repo.addFajrWakeupEntry(name, 20, isAwakeNow = true, prayedFajr = false, wantsWakeup = false)
-            } else {
-                repo.toggleFajrAwake(existing.copy(isAwakeNow = false))
+            } else if (!existing.isAwakeNow) {
+                repo.toggleFajrAwake(existing)
             }
             _toastMessage.value = "الحمد لله إنك صاحي! سُجل حضورك في نداء الفجر 🤍"
         }

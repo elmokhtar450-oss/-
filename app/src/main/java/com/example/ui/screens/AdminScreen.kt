@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.cloud.CloudAppConfig
 import com.example.data.cloud.CloudConstants
+import com.example.data.cloud.CloudQuizAttempt
 import com.example.data.cloud.CloudUserProfile
 import com.example.data.local.*
 import com.example.data.model.AdminRole
@@ -31,7 +32,10 @@ import com.example.ui.components.GlobalRefreshIconButton
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.MosqueEmerald
+import com.example.ui.theme.StreakGold
 import com.example.util.AdminAccessLevel
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,7 +64,13 @@ fun AdminScreen(
     val cloudUsersLoading by (cloudVm?.adminUsersLoading?.collectAsState() ?: remember { mutableStateOf(false) })
     val cloudDir by (cloudVm?.sohbaDirectory?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val cloudGlobalQuizzes by (cloudVm?.globalQuizzes?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudGlobalAdhkar by (cloudVm?.globalAdhkar?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudDailyTasks by (cloudVm?.dailyTasks?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val cloudDailyPosts by (cloudVm?.dailyProgramPosts?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudQuizAttempts by (cloudVm?.adminQuizAttempts?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudQuizAttemptsError by (cloudVm?.adminQuizAttemptsError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
+    val cloudQuizAttemptsLoading by (cloudVm?.adminQuizAttemptsLoading?.collectAsState() ?: remember { mutableStateOf(false) })
+    val attemptsByUser = remember(cloudQuizAttempts) { cloudQuizAttempts.groupBy { it.userId } }
     val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
     val currentGoogleEmail = cloudVm?.userEmail.orEmpty()
 
@@ -104,6 +114,7 @@ fun AdminScreen(
     var editingDailyPost by remember { mutableStateOf<DailyProgramPostEntity?>(null) }
     var editingCloudDailyPost by remember { mutableStateOf<com.example.data.cloud.CloudDailyProgramPost?>(null) }
     var pendingBanUser by remember { mutableStateOf<CloudUserProfile?>(null) }
+    var viewingQuizHistoryUser by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showPurgeAllDialog by remember { mutableStateOf(false) }
     var previewUpdatePolicy by remember { mutableStateOf<com.example.data.cloud.AppUpdatePolicy?>(null) }
     val adminSnackbarHostState = remember { SnackbarHostState() }
@@ -218,13 +229,13 @@ fun AdminScreen(
                         item(key = "stat_row_1") {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 StatCard("حسابات العالم", "${if (cloudUsers.isNotEmpty()) cloudUsers.size else cloudDir.size}", Icons.Rounded.Public, Modifier.weight(1f))
-                                StatCard("المهام اليومية", "${dailyTasks.size}", Icons.Rounded.Checklist, Modifier.weight(1f))
+                                StatCard("المهام اليومية", "${dailyTasks.size + cloudDailyTasks.size}", Icons.Rounded.Checklist, Modifier.weight(1f))
                             }
                         }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                StatCard("عدد الأذكار", "${adhkar.size}", Icons.Rounded.MenuBook, Modifier.weight(1f))
-                                StatCard("المسابقات", "${quizzes.size}", Icons.Rounded.EmojiEvents, Modifier.weight(1f))
+                                StatCard("عدد الأذكار", "${adhkar.size + cloudGlobalAdhkar.size}", Icons.Rounded.MenuBook, Modifier.weight(1f))
+                                StatCard("المسابقات", "${quizzes.size + cloudGlobalQuizzes.size}", Icons.Rounded.EmojiEvents, Modifier.weight(1f))
                             }
                         }
                         item(key = "stat_row_3") {
@@ -237,6 +248,12 @@ fun AdminScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 StatCard("نصوص قابلة للتعديل", "${appConfigs.size}", Icons.Rounded.EditNote, Modifier.weight(1f))
                                 StatCard("صلوات مسجلة", "$loggedCount", Icons.Rounded.Mosque, Modifier.weight(1f))
+                            }
+                        }
+                        item(key = "stat_row_5") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                StatCard("محاولات المسابقات", "${cloudQuizAttempts.size}", Icons.Rounded.HistoryEdu, Modifier.weight(1f))
+                                StatCard("مشاركون بالمسابقات", "${attemptsByUser.size}", Icons.Rounded.Groups, Modifier.weight(1f))
                             }
                         }
                         item {
@@ -283,6 +300,31 @@ fun AdminScreen(
                                         enabled = title.isNotBlank(),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     ) { Text(if (isLiveCloudAdmin) "نشر المهمة لكل الهواتف فوراً" else "نشر المهمة فوراً") }
+                                }
+                            }
+                        }
+                        if (cloudDailyTasks.isNotEmpty()) {
+                            item(key = "cloud_tasks_hdr") {
+                                SectionHeader(title = "مهام عالمية ظاهرة للجميع (${cloudDailyTasks.size})")
+                            }
+                            items(cloudDailyTasks, key = { "ctask_${it.id}" }) { ct ->
+                                Surface(shape = RoundedCornerShape(16.dp), color = MosqueEmerald.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            PillTag("عالمي ✓ • ${ct.category}", containerColor = MosqueEmerald, contentColor = androidx.compose.ui.graphics.Color.White)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(ct.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            if (ct.description.isNotBlank()) {
+                                                Text(ct.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text("+${ct.xpReward} نقطة", style = MaterialTheme.typography.labelSmall, color = MosqueEmerald)
+                                        }
+                                        if (isLiveCloudAdmin) {
+                                            IconButton(onClick = { cloudVm?.adminDeleteTask(ct.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "حذف المهمة عالمياً", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -421,7 +463,8 @@ fun AdminScreen(
                         }
                         val cloudOnlyPosts = cloudDailyPosts.filter {
                             it.sectionKey != com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ &&
-                                it.sectionKey != com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q
+                                it.sectionKey != com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q &&
+                                it.sectionKey != com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_DHIKR
                         }
                         if (cloudOnlyPosts.isNotEmpty()) {
                             item(key = "cloud_dposts_hdr") {
@@ -490,12 +533,21 @@ fun AdminScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Button(
-                                        onClick = { vm.adminSendWakeupBroadcast(selectedRole) },
+                                        onClick = {
+                                            vm.adminSendWakeupBroadcast(selectedRole)
+                                            if (isLiveCloudAdmin) {
+                                                cloudVm?.adminSaveAnnouncement(
+                                                    title = "نداء إيقاظ لصلاة الفجر ⏰",
+                                                    body = "الصلاة خير من النوم 🤍 قوم يلا صلِّ الفجر وساعد الصحبة على الاستيقاظ!",
+                                                    priority = "high"
+                                                )
+                                            }
+                                        },
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                     ) {
                                         Icon(Icons.Rounded.Campaign, contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
-                                        Text("إرسال نداء إيقاظ الفجر للجميع الآن")
+                                        Text(if (isLiveCloudAdmin) "إرسال نداء إيقاظ الفجر للجميع عالمياً" else "إرسال نداء إيقاظ الفجر للجميع الآن")
                                     }
                                 }
                             }
@@ -739,12 +791,44 @@ fun AdminScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        Text(
-                                            "الموقع: ${u.governorate.ifBlank { "—" }}، ${u.country.ifBlank { "—" }} • ${u.xp} نقطة • سلسلة ${u.streakDays} يوم",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        val userAttempts = attemptsByUser[targetUid].orEmpty()
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "الموقع: ${u.governorate.ifBlank { "—" }}، ${u.country.ifBlank { "—" }} • ${u.xp} نقطة • سلسلة ${u.streakDays} يوم",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            PillTag(
+                                                text = "${userAttempts.size} مسابقة",
+                                                containerColor = StreakGold.copy(alpha = 0.16f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewingQuizHistoryUser = targetUid to u.displayName.ifBlank { "عضو جديد" }
+                                                if (isLiveCloudAdmin) cloudVm?.reloadAdminQuizAttempts()
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("admin_quiz_history_$targetUid")
+                                        ) {
+                                            Icon(Icons.Rounded.HistoryEdu, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (userAttempts.isEmpty()) "سجل المسابقات والدرجات (لا توجد)"
+                                                else "سجل المسابقات والدرجات (${userAttempts.size})",
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -811,14 +895,39 @@ fun AdminScreen(
                             items(cloudDir, key = { "world_d_${it.userId}" }) { m ->
                                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
                                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val dirUserAttempts = attemptsByUser[m.userId].orEmpty()
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(m.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                                 Text("${m.maskedPhoneDisplay()} • ${m.governorate}، ${m.country}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
+                                            PillTag(
+                                                text = "${dirUserAttempts.size} مسابقة",
+                                                containerColor = StreakGold.copy(alpha = 0.16f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            )
                                             PillTag("${m.xp} نقطة")
                                         }
                                         if (isLiveCloudAdmin) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewingQuizHistoryUser = m.userId to m.displayName.ifBlank { "عضو الصحبة" }
+                                                    if (isLiveCloudAdmin) cloudVm?.reloadAdminQuizAttempts()
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_quiz_history_${m.userId}")
+                                            ) {
+                                                Icon(Icons.Rounded.HistoryEdu, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    if (dirUserAttempts.isEmpty()) "سجل المسابقات والدرجات (لا توجد)"
+                                                    else "سجل المسابقات والدرجات (${dirUserAttempts.size})",
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
                                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Button(
                                                     onClick = {
@@ -918,12 +1027,43 @@ fun AdminScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            vm.adminAddDhikr(cat.first, cat.second, text, ref, countStr.toIntOrNull() ?: 1, "", selectedRole)
+                                            val count = countStr.toIntOrNull() ?: 1
+                                            vm.adminAddDhikr(cat.first, cat.second, text, ref, count, "", selectedRole)
+                                            if (isLiveCloudAdmin) {
+                                                cloudVm?.adminAddGlobalDhikr(
+                                                    categoryKey = cat.first,
+                                                    categoryLabel = cat.second,
+                                                    text = text,
+                                                    reference = ref,
+                                                    targetCount = count
+                                                )
+                                            }
                                             text = ""; ref = ""; countStr = "3"
                                         },
                                         enabled = text.isNotBlank(),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) { Text("حفظ وإضافة") }
+                                    ) { Text(if (isLiveCloudAdmin) "نشر الذكر لكل المستخدمين فوراً ✓" else "حفظ وإضافة") }
+                                }
+                            }
+                        }
+                        if (cloudGlobalAdhkar.isNotEmpty()) {
+                            item(key = "cloud_adhkar_hdr") {
+                                SectionHeader(title = "أذكار عالمية ظاهرة للجميع (${cloudGlobalAdhkar.size})")
+                            }
+                            items(cloudGlobalAdhkar, key = { "cdhikr_${it.cloudId}" }) { item ->
+                                Surface(shape = RoundedCornerShape(16.dp), color = MosqueEmerald.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+                                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            PillTag("عالمي ✓ • ${item.entity.categoryLabel}", containerColor = MosqueEmerald, contentColor = androidx.compose.ui.graphics.Color.White)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(item.entity.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                                        }
+                                        if (isLiveCloudAdmin) {
+                                            IconButton(onClick = { cloudVm?.adminDeleteGlobalDhikr(item.cloudId) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "حذف الذكر عالمياً", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -962,6 +1102,38 @@ fun AdminScreen(
                     var editingDraftIndex by remember { mutableStateOf<Int?>(null) }
 
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item(key = "quiz_global_status") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isLiveCloudAdmin) {
+                                    MosqueEmerald.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        if (isLiveCloudAdmin) Icons.Rounded.Public else Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = if (isLiveCloudAdmin) MosqueEmerald else MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        if (isLiveCloudAdmin) {
+                                            "النشر العالمي للمسابقات مفعّل ✓ كل مسابقة تنشرها تظهر فوراً لكل الحسابات (محاولة واحدة لكل حساب)"
+                                        } else {
+                                            "تنبيه: أنت غير مسجّل بحساب المطور على جوجل — المسابقات المنشورة الآن ستكون محلية على جهازك فقط ولن تظهر للمستخدمين"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isLiveCloudAdmin) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
                         item(key = "quiz_builder_card") {
                             Card(shape = RoundedCornerShape(22.dp)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1119,21 +1291,22 @@ fun AdminScreen(
                                                     finalQuestions.add(typed)
                                                 }
                                             }
-                                            vm.adminCreateQuizWithQuestions(
-                                                title = title,
-                                                category = category,
-                                                rewardXp = rewardStr.toIntOrNull() ?: 100,
-                                                seconds = secondsStr.toIntOrNull() ?: 20,
-                                                questions = finalQuestions,
-                                                role = selectedRole
-                                            )
-                                            if (isLiveCloudAdmin) {
-                                                cloudVm?.adminPublishGlobalQuiz(
+                                            if (isLiveCloudAdmin && cloudVm != null) {
+                                                cloudVm.adminPublishGlobalQuiz(
                                                     title = title,
                                                     category = category,
                                                     rewardXp = rewardStr.toIntOrNull() ?: 100,
                                                     seconds = secondsStr.toIntOrNull() ?: 20,
                                                     questions = finalQuestions
+                                                )
+                                            } else {
+                                                vm.adminCreateQuizWithQuestions(
+                                                    title = title,
+                                                    category = category,
+                                                    rewardXp = rewardStr.toIntOrNull() ?: 100,
+                                                    seconds = secondsStr.toIntOrNull() ?: 20,
+                                                    questions = finalQuestions,
+                                                    role = selectedRole
                                                 )
                                             }
                                             title = ""; qText = ""; optA = ""; optB = ""; optC = ""; optD = ""; explanation = ""; correct = 0
@@ -1205,6 +1378,12 @@ fun AdminScreen(
                             ) {
                                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
+                                        PillTag(
+                                            "محلي فقط",
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Spacer(Modifier.height(4.dp))
                                         Text(q.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         Text("${q.categoryLabel} • $qCount أسئلة • +${q.rewardXp} نقطة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -1344,10 +1523,129 @@ fun AdminScreen(
                     )
                 }
 
-                // Audit Log
+                // Audit Log + All Global Quiz Attempts Log
                 else -> {
+                    LaunchedEffect(isLiveCloudAdmin) {
+                        if (isLiveCloudAdmin) {
+                            cloudVm?.reloadAdminQuizAttempts()
+                        }
+                    }
+                    val logDateFmt = remember { SimpleDateFormat("dd/MM/yyyy • hh:mm a", Locale("ar")) }
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
+                        item(key = "all_quiz_attempts_hdr") {
+                            SectionHeader(
+                                title = "سجل المسابقات والدرجات للجميع (${cloudQuizAttempts.size})",
+                                actionLabel = "تحديث",
+                                onAction = { cloudVm?.reloadAdminQuizAttempts() }
+                            )
+                        }
+                        if (cloudQuizAttemptsLoading && cloudQuizAttempts.isEmpty()) {
+                            item(key = "all_quiz_attempts_loading") {
+                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        } else if (!cloudQuizAttemptsError.isNullOrBlank()) {
+                            item(key = "all_quiz_attempts_error") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = cloudQuizAttemptsError.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = { cloudVm?.reloadAdminQuizAttempts() }) {
+                                            Text("إعادة المحاولة")
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (cloudQuizAttempts.isEmpty()) {
+                            item(key = "all_quiz_attempts_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isLiveCloudAdmin) "لا توجد محاولات مسابقات مسجلة على السيرفر حتى الآن."
+                                        else "سجّل دخولك بحساب المطور لعرض محاولات جميع الأعضاء.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(cloudQuizAttempts, key = { "log_attempt_${it.userId}_${it.quizKey}" }) { attempt: CloudQuizAttempt ->
+                                val safeTotal = attempt.total.coerceAtLeast(1)
+                                val pct = ((attempt.score * 100.0) / safeTotal).toInt().coerceIn(0, 100)
+                                val dateStr = attempt.completedAt?.toDate()?.let { logDateFmt.format(it) } ?: "وقت غير محدد"
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = attempt.userDisplayName.ifBlank { "عضو الصحبة" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            PillTag(
+                                                text = if (attempt.isGlobalQuiz) "عالمية" else "محلية",
+                                                containerColor = if (attempt.isGlobalQuiz) MosqueEmerald.copy(alpha = 0.16f)
+                                                else MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = if (attempt.isGlobalQuiz) MosqueEmerald
+                                                else MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                        Text(
+                                            text = attempt.quizTitle.ifBlank { "مسابقة" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "الدرجة: ${attempt.score} / $safeTotal ($pct%)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (pct >= 60) MosqueEmerald else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            PillTag(
+                                                text = "+${attempt.earnedXp} نقطة",
+                                                containerColor = StreakGold.copy(alpha = 0.18f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Text(dateStr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "admin_ops_hdr") {
+                            Spacer(Modifier.height(8.dp))
                             SectionHeader(
                                 title = "سجل عمليات المشرفين",
                                 actionLabel = if (auditLogs.isNotEmpty()) "مسح السجل" else null,
@@ -1610,25 +1908,29 @@ fun AdminScreen(
                                 Button(
                                     onClick = {
                                         val opts = listOf(o1, o2, o3, o4)
-                                        if (matchedCloudQuiz != null && isLiveCloudAdmin) {
-                                            val editCId = editingCloudQId
-                                            if (editCId != null) {
-                                                cloudVm?.adminUpdateGlobalQuizQuestion(
-                                                    questionCloudId = editCId,
-                                                    quizCloudId = matchedCloudQuiz.cloudId,
-                                                    questionText = newQ,
-                                                    options = opts,
-                                                    correctIndex = ans,
-                                                    explanation = exp
-                                                )
+                                        if (matchedCloudQuiz != null) {
+                                            if (!isLiveCloudAdmin) {
+                                                vm.showToast("يجب تسجيل الدخول بحساب المطور لتعديل أسئلة المسابقة العالمية")
                                             } else {
-                                                cloudVm?.adminAddGlobalQuizQuestion(
-                                                    quizCloudId = matchedCloudQuiz.cloudId,
-                                                    questionText = newQ,
-                                                    options = opts,
-                                                    correctIndex = ans,
-                                                    explanation = exp
-                                                )
+                                                val editCId = editingCloudQId
+                                                if (editCId != null) {
+                                                    cloudVm?.adminUpdateGlobalQuizQuestion(
+                                                        questionCloudId = editCId,
+                                                        quizCloudId = matchedCloudQuiz.cloudId,
+                                                        questionText = newQ,
+                                                        options = opts,
+                                                        correctIndex = ans,
+                                                        explanation = exp
+                                                    )
+                                                } else {
+                                                    cloudVm?.adminAddGlobalQuizQuestion(
+                                                        quizCloudId = matchedCloudQuiz.cloudId,
+                                                        questionText = newQ,
+                                                        options = opts,
+                                                        correctIndex = ans,
+                                                        explanation = exp
+                                                    )
+                                                }
                                             }
                                         } else {
                                             val editLq = editingLocalQ
@@ -1826,6 +2128,197 @@ fun AdminScreen(
                 TextButton(onClick = { showPurgeAllDialog = false }) { Text("إلغاء") }
             }
         )
+    }
+
+    // Per-user Quiz History & Scores Dialog
+    viewingQuizHistoryUser?.let { (targetUid, targetName) ->
+        val userAttempts = attemptsByUser[targetUid].orEmpty()
+        val totalScore = userAttempts.sumOf { it.score }
+        val totalQuestions = userAttempts.sumOf { it.total.coerceAtLeast(1) }
+        val avgPercent = if (userAttempts.isNotEmpty() && totalQuestions > 0) {
+            ((totalScore * 100.0) / totalQuestions).toInt()
+        } else 0
+        val totalXpEarned = userAttempts.sumOf { it.earnedXp }
+        val dateFmt = remember { SimpleDateFormat("dd/MM/yyyy • hh:mm a", Locale("ar")) }
+
+        AlertDialog(
+            onDismissRequest = { viewingQuizHistoryUser = null },
+            icon = { Icon(Icons.Rounded.HistoryEdu, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("سجل المسابقات والدرجات", fontWeight = FontWeight.ExtraBold)
+                    Text(targetName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!cloudQuizAttemptsError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = cloudQuizAttemptsError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { cloudVm?.reloadAdminQuizAttempts() }) {
+                                    Text("إعادة")
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QuizSummaryMiniCard("المسابقات", "${userAttempts.size}", Modifier.weight(1f))
+                        QuizSummaryMiniCard("النسبة", if (userAttempts.isEmpty()) "—" else "$avgPercent%", Modifier.weight(1f))
+                        QuizSummaryMiniCard("النقاط", "+$totalXpEarned", Modifier.weight(1f))
+                    }
+
+                    if (cloudQuizAttemptsLoading && userAttempts.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                Text("جارٍ تحميل سجل المسابقات...", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    } else if (userAttempts.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "لم يشارك هذا الحساب في أي مسابقة بعد",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(18.dp)
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(userAttempts, key = { "attempt_${it.userId}_${it.quizKey}" }) { attempt: CloudQuizAttempt ->
+                                val safeTotal = attempt.total.coerceAtLeast(1)
+                                val pct = ((attempt.score * 100.0) / safeTotal).toInt().coerceIn(0, 100)
+                                val formattedDate = attempt.completedAt?.toDate()?.let { dateFmt.format(it) } ?: "وقت غير محدد"
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = attempt.quizTitle.ifBlank { "مسابقة" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            PillTag(
+                                                text = if (attempt.isGlobalQuiz) "عالمية" else "محلية",
+                                                containerColor = if (attempt.isGlobalQuiz) MosqueEmerald.copy(alpha = 0.16f)
+                                                else MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = if (attempt.isGlobalQuiz) MosqueEmerald
+                                                else MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                        if (attempt.categoryLabel.isNotBlank()) {
+                                            Text(
+                                                text = attempt.categoryLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "الدرجة: ${attempt.score} / $safeTotal ($pct%)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (pct >= 60) MosqueEmerald else MaterialTheme.colorScheme.primary
+                                            )
+                                            PillTag(
+                                                text = "+${attempt.earnedXp} نقطة",
+                                                containerColor = StreakGold.copy(alpha = 0.18f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Text(
+                                            text = formattedDate,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewingQuizHistoryUser = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("إغلاق", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                if (isLiveCloudAdmin) {
+                    TextButton(
+                        onClick = { cloudVm?.reloadAdminQuizAttempts() },
+                        enabled = !cloudQuizAttemptsLoading,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("تحديث")
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuizSummaryMiniCard(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

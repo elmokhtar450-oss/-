@@ -178,9 +178,10 @@ class BootReceiver : BroadcastReceiver() {
                     ReminderNotifier.cancelAlarm(context, 1501)
                     ReminderNotifier.cancelAlarm(context, 1502)
                     ReminderNotifier.cancelAlarm(context, 1503)
+                    ReminderNotifier.cancelAlarm(context, 1305)
                 }
                 if (p.halfHourDhikrEnabled) {
-                    ReminderNotifier.scheduleHalfHourDhikr(context)
+                    ReminderNotifier.scheduleHalfHourDhikr(context, onlyIfNotScheduled = true)
                 } else {
                     ReminderNotifier.cancelHalfHourDhikr(context)
                 }
@@ -192,7 +193,9 @@ class BootReceiver : BroadcastReceiver() {
                 ReminderNotifier.getReservedKhatmahJuz(context)?.let { (round, juz) ->
                     ReminderNotifier.scheduleHourlyKhatmahReminder(context, round, juz)
                 }
-                if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                    runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                ) {
                     SohbaAlertService.start(context)
                 }
             } finally {

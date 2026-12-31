@@ -228,6 +228,7 @@ fun QuranScreen(
                         onClick = {
                             val target = QuranCatalog.allSurahs.firstOrNull { it.number == (bookmark?.surahNumber ?: 1) }
                                 ?: QuranCatalog.allSurahs.first()
+                            initialAyahNumber = (bookmark?.ayahNumber ?: 1).coerceAtLeast(1)
                             openedSurah = target
                         },
                         modifier = Modifier.weight(1f).testTag("quran_bookmark_card")

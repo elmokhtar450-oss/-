@@ -357,6 +357,40 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Server-enforced immutable quiz attempts (1 attempt per account + quizKey across ALL devices)
+    // docId format: {userId}_{quizKey}
+    match /quiz_attempts/{attemptId} {
+      allow get: if isSignedIn() && (
+        resource == null
+        || resource.data.userId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || isAdmin()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'userId', 'userDisplayName', 'quizKey', 'quizTitle', 'categoryLabel',
+          'score', 'total', 'earnedXp', 'isGlobalQuiz', 'completedAt'
+        ])
+        && request.resource.data.userId == request.auth.uid
+        && isBoundedString(request.resource.data.userDisplayName, 1, 80)
+        && isBoundedString(request.resource.data.quizKey, 1, 120)
+        && attemptId == (request.auth.uid + '_' + request.resource.data.quizKey)
+        && isBoundedString(request.resource.data.quizTitle, 1, 200)
+        && (!('categoryLabel' in request.resource.data) || isBoundedString(request.resource.data.categoryLabel, 0, 80))
+        && request.resource.data.score is int && request.resource.data.score >= 0
+        && request.resource.data.total is int && request.resource.data.total >= 1
+        && request.resource.data.score <= request.resource.data.total
+        && request.resource.data.earnedXp is int && request.resource.data.earnedXp >= 0 && request.resource.data.earnedXp <= 5000
+        && (!('isGlobalQuiz' in request.resource.data) || request.resource.data.isGlobalQuiz is bool)
+        && (!('completedAt' in request.resource.data) || isValidTimestamp(request.resource.data.completedAt));
+      // Strictly immutable: once recorded, an attempt can never be modified/retried
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
     // Deny everything else by default
     match /{document=**} {
       allow read, write: if false;

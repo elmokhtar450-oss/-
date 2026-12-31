@@ -65,7 +65,9 @@ data class UserPrefsState(
     val prayerReminderIsha: Boolean = true,
     val autoFajrWakeEnabled: Boolean = true,
     val autoFajrWakeMinutesBefore: Int = 10,
-    val autoFajrWakeDurationMinutes: Int = 5 // 0 = continuous until stopped manually
+    val autoFajrWakeDurationMinutes: Int = 5, // 0 = continuous until stopped manually
+    val autoFajrWakeToneUri: String = "preset:alarm",
+    val autoFajrWakeToneLabel: String = "نغمة المنبه الافتراضية"
 ) {
     fun isPrayerReminderEnabled(prayerKey: String): Boolean = when (prayerKey) {
         "fajr" -> prayerReminderFajr
@@ -130,6 +132,8 @@ class UserPreferences(private val context: Context) {
         val AUTO_FAJR_WAKE_ENABLED = booleanPreferencesKey("auto_fajr_wake_enabled")
         val AUTO_FAJR_WAKE_MINUTES = intPreferencesKey("auto_fajr_wake_minutes")
         val AUTO_FAJR_WAKE_DURATION = intPreferencesKey("auto_fajr_wake_duration")
+        val AUTO_FAJR_WAKE_TONE_URI = stringPreferencesKey("auto_fajr_wake_tone_uri")
+        val AUTO_FAJR_WAKE_TONE_LABEL = stringPreferencesKey("auto_fajr_wake_tone_label")
     }
 
     val state: Flow<UserPrefsState> = context.dataStore.data.map { p ->
@@ -185,7 +189,9 @@ class UserPreferences(private val context: Context) {
             prayerReminderIsha = p[Keys.REM_ISHA] ?: true,
             autoFajrWakeEnabled = p[Keys.AUTO_FAJR_WAKE_ENABLED] ?: true,
             autoFajrWakeMinutesBefore = (p[Keys.AUTO_FAJR_WAKE_MINUTES] ?: 10).coerceIn(5, 60),
-            autoFajrWakeDurationMinutes = (p[Keys.AUTO_FAJR_WAKE_DURATION] ?: 5).let { if (it <= 0) 0 else it.coerceIn(1, 30) }
+            autoFajrWakeDurationMinutes = (p[Keys.AUTO_FAJR_WAKE_DURATION] ?: 5).let { if (it <= 0) 0 else it.coerceIn(1, 30) },
+            autoFajrWakeToneUri = p[Keys.AUTO_FAJR_WAKE_TONE_URI] ?: "preset:alarm",
+            autoFajrWakeToneLabel = p[Keys.AUTO_FAJR_WAKE_TONE_LABEL] ?: "نغمة المنبه الافتراضية"
         )
     }
 
@@ -457,6 +463,13 @@ class UserPreferences(private val context: Context) {
         val safe = if (durationMinutes <= 0) 0 else durationMinutes.coerceIn(1, 30)
         context.dataStore.edit { p ->
             p[Keys.AUTO_FAJR_WAKE_DURATION] = safe
+        }
+    }
+
+    suspend fun setAutoFajrWakeTone(uriString: String, label: String) {
+        context.dataStore.edit { p ->
+            p[Keys.AUTO_FAJR_WAKE_TONE_URI] = uriString.trim().ifBlank { "preset:alarm" }
+            p[Keys.AUTO_FAJR_WAKE_TONE_LABEL] = label.trim().ifBlank { "نغمة المنبه الافتراضية" }
         }
     }
 }

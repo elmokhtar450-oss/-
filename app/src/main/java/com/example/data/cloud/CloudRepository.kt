@@ -49,6 +49,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
     }
 
     fun observeAllUserProfilesForAdmin(
+        onSuccess: () -> Unit = {},
         onError: (Throwable) -> Unit = {}
     ): Flow<List<CloudUserProfile>> {
         val path = "users"
@@ -56,6 +57,7 @@ class CloudRepository(private val db: FirebaseFirestore) {
             .limit(500)
             .snapshots()
             .map { qs ->
+                onSuccess()
                 qs.documents.mapNotNull { it.toObject(CloudUserProfile::class.java, estimate) }
                     .sortedByDescending { it.xp }
             }
@@ -280,16 +282,20 @@ class CloudRepository(private val db: FirebaseFirestore) {
 
     suspend fun adminSetAccountActive(targetUid: String, active: Boolean): Result<Unit> {
         return try {
+            val dirRef = db.document("sohba_directory/$targetUid")
+            val dirSnap = runCatching { dirRef.get().await() }.getOrNull()
             val batch = db.batch()
             batch.update(
                 db.document("users/$targetUid"),
                 mapOf("activeAccount" to active, "updatedAt" to FieldValue.serverTimestamp())
             )
-            batch.set(
-                db.document("sohba_directory/$targetUid"),
-                mapOf("activeAccount" to active, "updatedAt" to FieldValue.serverTimestamp()),
-                SetOptions.merge()
-            )
+            if (!active) {
+                if (dirSnap?.exists() == true) {
+                    batch.update(dirRef, mapOf("activeAccount" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+            } else if (dirSnap?.exists() == true) {
+                batch.update(dirRef, mapOf("activeAccount" to true, "updatedAt" to FieldValue.serverTimestamp()))
+            }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -591,10 +597,11 @@ class CloudRepository(private val db: FirebaseFirestore) {
 
     fun observeDailyProgramPosts(): Flow<List<CloudDailyProgramPost>> {
         val path = "daily_program_posts"
-        return db.collection(path).limit(300).snapshots()
+        return db.collection(path).limit(500).snapshots()
             .map { qs ->
-                qs.documents.mapNotNull { it.toObject(CloudDailyProgramPost::class.java, estimate) }
-                    .sortedBy { it.sortOrder }
+                qs.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(CloudDailyProgramPost::class.java, estimate) }.getOrNull()
+                }.sortedBy { it.sortOrder }
             }
             .catch { e ->
                 if (e is CancellationException) throw e
@@ -1165,6 +1172,123 @@ class CloudRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Throwable) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Server-Enforced Immutable Quiz Attempts & Admin Per-User Quiz History ---
+
+    fun sanitizeQuizKey(rawKey: String): String {
+        val cleaned = rawKey.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+        return cleaned.take(120).ifEmpty { "quiz_unknown" }
+    }
+
+    fun observeMyQuizAttempts(
+        uid: String,
+        onLoaded: () -> Unit = {}
+    ): Flow<List<CloudQuizAttempt>> {
+        val path = "quiz_attempts"
+        return db.collection(path)
+            .whereEqualTo("userId", uid)
+            .limit(200)
+            .snapshots()
+            .map { qs ->
+                onLoaded()
+                qs.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(CloudQuizAttempt::class.java, estimate) }.getOrNull()
+                }.sortedByDescending { it.completedAt?.seconds ?: 0L }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.LIST, path)
+                emit(emptyList())
+            }
+    }
+
+    fun observeAllQuizAttemptsForAdmin(
+        onSuccess: () -> Unit = {},
+        onError: ((Throwable) -> Unit)? = null
+    ): Flow<List<CloudQuizAttempt>> {
+        val path = "quiz_attempts"
+        return db.collection(path)
+            .limit(500)
+            .snapshots()
+            .map { qs ->
+                onSuccess()
+                qs.documents.mapNotNull { doc ->
+                    runCatching { doc.toObject(CloudQuizAttempt::class.java, estimate) }.getOrNull()
+                }.sortedByDescending { it.completedAt?.seconds ?: 0L }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.LIST, path)
+                onError?.invoke(e)
+                emit(emptyList())
+            }
+    }
+
+    suspend fun fetchAllQuizAttemptsForAdmin(): Result<List<CloudQuizAttempt>> {
+        val path = "quiz_attempts"
+        return try {
+            val qs = db.collection(path).limit(500).get().await()
+            val list = qs.documents.mapNotNull { doc ->
+                runCatching { doc.toObject(CloudQuizAttempt::class.java, estimate) }.getOrNull()
+            }.sortedByDescending { it.completedAt?.seconds ?: 0L }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitQuizAttempt(
+        userId: String,
+        userDisplayName: String,
+        quizKey: String,
+        quizTitle: String,
+        categoryLabel: String,
+        score: Int,
+        total: Int,
+        earnedXp: Int,
+        isGlobalQuiz: Boolean
+    ): Result<Boolean> {
+        val safeKey = sanitizeQuizKey(quizKey)
+        val docId = "${userId}_$safeKey"
+        val docRef = db.document("quiz_attempts/$docId")
+        val safeTotal = total.coerceAtLeast(1)
+        val safeScore = score.coerceIn(0, safeTotal)
+        val safeXp = earnedXp.coerceIn(0, 5000)
+        return try {
+            val created = db.runTransaction { tx ->
+                val existing = tx.get(docRef)
+                if (existing.exists()) {
+                    false
+                } else {
+                    tx.set(
+                        docRef,
+                        mapOf(
+                            "userId" to userId,
+                            "userDisplayName" to userDisplayName.trim().take(80).ifEmpty { "عضو الصحبة" },
+                            "quizKey" to safeKey,
+                            "quizTitle" to quizTitle.trim().take(200).ifEmpty { "مسابقة" },
+                            "categoryLabel" to categoryLabel.trim().take(80),
+                            "score" to safeScore,
+                            "total" to safeTotal,
+                            "earnedXp" to safeXp,
+                            "isGlobalQuiz" to isGlobalQuiz,
+                            "completedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    true
+                }
+            }.await()
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
             Result.failure(e)
         }
     }

@@ -128,8 +128,6 @@ class MainActivity : ComponentActivity() {
                 val grantedNow = checkNotifGranted()
                 if (grantedNow && !notifGranted) {
                     vm.scheduleAllExactAdhanAlarms()
-                    vm.scheduleThreeTimesDhikrReminders()
-                    vm.setHalfHourDhikrEnabled(prefs.halfHourDhikrEnabled)
                 }
                 notifGranted = grantedNow
             }
@@ -141,8 +139,6 @@ class MainActivity : ComponentActivity() {
                 notifGranted = enabledNow
                 if (enabledNow) {
                     vm.scheduleAllExactAdhanAlarms()
-                    vm.scheduleThreeTimesDhikrReminders()
-                    vm.setHalfHourDhikrEnabled(prefs.halfHourDhikrEnabled)
                     vm.showToast("تم تفعيل الأذان والإشعارات والتذكيرات بنجاح 🤍")
                 } else {
                     notifDenialCount += 1
@@ -243,6 +239,46 @@ class MainActivity : ComponentActivity() {
 
                             val mergedConfig = remember(localConfigMap, cloudConfigMap) {
                                 localConfigMap + cloudConfigMap
+                            }
+
+                            // Hydrate server-side immutable quiz attempts so reinstalls / other devices stay locked
+                            val myCloudQuizAttempts by cloudVm.myQuizAttempts.collectAsState()
+                            val myQuizAttemptsLoaded by cloudVm.myQuizAttemptsLoaded.collectAsState()
+                            val allGlobalQuizzesForSync by cloudVm.globalQuizzes.collectAsState()
+                            val localQuizzesForSync by vm.quizzes.collectAsState()
+                            val localAttemptsForSync by vm.quizAttempts.collectAsState()
+                            val quizAttemptsTickForSync by vm.quizAttemptsTick.collectAsState()
+                            LaunchedEffect(uid, myCloudQuizAttempts) {
+                                vm.hydrateCompletedQuizzesFromCloud(uid, myCloudQuizAttempts)
+                            }
+                            LaunchedEffect(
+                                uid,
+                                myQuizAttemptsLoaded,
+                                myCloudQuizAttempts,
+                                allGlobalQuizzesForSync,
+                                localQuizzesForSync,
+                                localAttemptsForSync,
+                                quizAttemptsTickForSync
+                            ) {
+                                if (!myQuizAttemptsLoaded || uid.isBlank()) return@LaunchedEffect
+                                val existingKeys = myCloudQuizAttempts.map { it.quizKey }.toSet()
+                                val missing = vm.getLocalCompletedQuizzesForBackfill(
+                                    uid = uid,
+                                    cloudQuizzes = allGlobalQuizzesForSync,
+                                    alreadyInCloudKeys = existingKeys
+                                )
+                                missing.forEach { item ->
+                                    cloudVm.submitCloudQuizAttempt(
+                                        quizKey = item.quizKey,
+                                        quizTitle = item.quizTitle,
+                                        categoryLabel = item.categoryLabel,
+                                        score = item.score,
+                                        total = item.total,
+                                        earnedXp = item.earnedXp,
+                                        isGlobalQuiz = item.isGlobalQuiz,
+                                        showFailureToast = false
+                                    )
+                                }
                             }
 
                             // Mirror cloud feedback into app snackbar
@@ -521,9 +557,7 @@ class MainActivity : ComponentActivity() {
                                             showOpenSettings = notifDenialCount >= 1 || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                                                 !NotificationManagerCompat.from(context).areNotificationsEnabled(),
                                             onAllow = {
-                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && notifDenialCount == 0) {
-                                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && notifDenialCount == 1) {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && notifDenialCount <= 1) {
                                                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                                 } else {
                                                     runCatching {
@@ -896,6 +930,8 @@ private fun SohbaRootApp(
             vm = vm,
             quiz = sub.quiz,
             questions = sub.questions,
+            quizKey = sub.quizKey,
+            cloudVm = cloudVm,
             onExit = { vm.closeSubScreen() }
         )
         is SubScreen.WirdReader -> WirdReaderOverlay(
@@ -1156,7 +1192,10 @@ private fun SohbaRootApp(
                                                     Text("صلّيت ✓", fontWeight = FontWeight.Bold, maxLines = 1)
                                                 }
                                                 OutlinedButton(
-                                                    onClick = { cloudVm.replyWakeupPing(topPing, "sleeping") },
+                                                    onClick = {
+                                                        WakeAlarmService.stop(context)
+                                                        cloudVm.replyWakeupPing(topPing, "sleeping")
+                                                    },
                                                     contentPadding = PaddingValues(horizontal = 8.dp),
                                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("banner_wakeup_sleep_btn")
                                                 ) {
@@ -1261,7 +1300,7 @@ private fun SohbaRootApp(
                                     label = "tab_transition"
                                 ) { tab ->
                                     when (tab) {
-                                        MainTab.PRAYERS -> PrayersScreen(vm, contentMod)
+                                        MainTab.PRAYERS -> PrayersScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                         MainTab.QURAN -> QuranScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                         MainTab.ADHKAR -> AdhkarScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                         MainTab.SOHBA -> SohbaScreen(vm = vm, cloudVm = cloudVm, modifier = contentMod)

@@ -53,20 +53,26 @@ import java.util.Calendar
 @Composable
 fun PrayersScreen(
     vm: SohbaViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudVm: com.example.ui.CloudSyncViewModel? = null
 ) {
     val context = LocalContext.current
     val prefs by vm.prefs.collectAsState()
     val schedule by vm.schedule.collectAsState()
     val todayLogs by vm.todayPrayers.collectAsState()
     val announcements by vm.announcements.collectAsState()
+    val cloudAnnouncements by (cloudVm?.announcements?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudDailyTasks by (cloudVm?.dailyTasks?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudConfigMap by (cloudVm?.configMap?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
     val configMap by vm.configMap.collectAsState()
     val audioState by vm.audioState.collectAsState()
     val refreshTick by vm.refreshTick.collectAsState()
     val todayDateKey by vm.todayDateKey.collectAsState()
     val tick by vm.tick.collectAsState()
 
-    val appTitle = configMap["app_title"] ?: "الصحبة الصالحة"
+    val mergedConfig = remember(configMap, cloudConfigMap) { configMap + cloudConfigMap }
+    val appTitle = mergedConfig["app_title"]?.takeIf { it.isNotBlank() } ?: "الصحبة الصالحة"
+    var cloudTasksTick by remember { mutableIntStateOf(0) }
     val hijri = remember(todayDateKey, refreshTick) { PrayerTimesCalculator.getHijriDate() }
     val nowMin = remember(tick) {
         val c = Calendar.getInstance()
@@ -577,8 +583,65 @@ fun PrayersScreen(
             }
         }
 
-        // 6. Latest Announcement from Admin (if any, excluding retired Fajr challenge)
-        announcements.firstOrNull { !it.title.contains("تحدي صلاة الفجر") }?.let { ann ->
+        // 6. Global Daily Tasks from Admin Panel (visible to ALL users!)
+        if (cloudDailyTasks.isNotEmpty()) {
+            item(key = "prayers_global_tasks_hdr") {
+                SectionHeader(
+                    title = "مهام اليوم من الإدارة (${cloudDailyTasks.size})",
+                    subtitle = "اضغط عند إتمام المهمة لتحصل على النقاط"
+                )
+            }
+            items(cloudDailyTasks, key = { "global_task_${it.id}" }) { task ->
+                val done = remember(task.id, todayDateKey, cloudTasksTick, prefs.activeUid) {
+                    vm.isCloudTaskDoneToday(task.id)
+                }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (done) MosqueEmerald.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    tonalElevation = if (done) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            if (!done && vm.markCloudTaskDoneToday(task.id, task.xpReward.coerceAtLeast(5))) {
+                                cloudTasksTick++
+                                vm.showToast("أحسنت! أتممت مهمة «${task.title}» (+${task.xpReward} نقطة) 🤍")
+                            }
+                        }
+                        .testTag("global_task_${task.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            contentDescription = if (done) "مكتملة" else "غير مكتملة",
+                            tint = if (done) MosqueEmerald else MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            if (task.description.isNotBlank()) {
+                                Text(task.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        PillTag(
+                            text = if (done) "تم ✓" else "+${task.xpReward} ن",
+                            containerColor = if (done) MosqueEmerald else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (done) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        // 7. Latest Announcement from Admin (prefers live cloud broadcast!)
+        val latestCloudAnn = cloudAnnouncements.firstOrNull { it.activeAnnouncement && !it.title.contains("تحدي صلاة الفجر") }
+        val latestLocalAnn = announcements.firstOrNull { !it.title.contains("تحدي صلاة الفجر") }
+        val annTitle = latestCloudAnn?.title ?: latestLocalAnn?.title
+        val annBody = latestCloudAnn?.body ?: latestLocalAnn?.body
+        if (!annTitle.isNullOrBlank() && !annBody.isNullOrBlank()) {
             item(key = "prayers_latest_announcement") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -597,9 +660,9 @@ fun PrayersScreen(
                             Icon(Icons.Rounded.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondary)
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(ann.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
+                            Text(annTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(2.dp))
-                            Text(ann.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Text(annBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                     }
                 }
@@ -641,13 +704,23 @@ fun PrayersScreen(
 
     if (showMuadhinSheet) {
         val liveAudioState by vm.audioState.collectAsState()
-        val canExactAlarm = remember(context) {
+        fun readCanExactAlarm(): Boolean =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
             } else true
-        }
-        val ignoringBattery = remember(context) {
+        fun readIgnoringBattery(): Boolean =
             context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+        fun readCanFullScreen(): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                context.getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() == true
+            } else true
+        var canExactAlarm by remember(context) { mutableStateOf(readCanExactAlarm()) }
+        var ignoringBattery by remember(context) { mutableStateOf(readIgnoringBattery()) }
+        var canFullScreen by remember(context) { mutableStateOf(readCanFullScreen()) }
+        androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            canExactAlarm = readCanExactAlarm()
+            ignoringBattery = readIgnoringBattery()
+            canFullScreen = readCanFullScreen()
         }
         AlertDialog(
             onDismissRequest = { showMuadhinSheet = false },
@@ -798,6 +871,29 @@ fun PrayersScreen(
                             Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("استثناء من موفّر البطارية لضمان الأذان", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    if (!canFullScreen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("allow_full_screen_intent_btn")
+                        ) {
+                            Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("السماح بظهور الأذان ومنبه الفجر فوق القفل", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

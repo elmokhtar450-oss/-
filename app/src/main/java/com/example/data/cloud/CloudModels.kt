@@ -201,6 +201,22 @@ data class CloudWakeupPing(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class CloudQuizAttempt(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userDisplayName: String = "",
+    val quizKey: String = "",
+    val quizTitle: String = "",
+    val categoryLabel: String = "",
+    val score: Int = 0,
+    val total: Int = 1,
+    val earnedXp: Int = 0,
+    val isGlobalQuiz: Boolean = false,
+    @ServerTimestamp val completedAt: Timestamp? = null
+)
+
 data class PrayerOptionItem(
     val key: String,
     val labelAr: String,

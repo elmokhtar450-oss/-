@@ -18,10 +18,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.flow.first
 import java.util.Calendar
 
 object ReminderNotifier {
     const val CHANNEL_PRAYER = "sohba_prayer_channel"
+    const val CHANNEL_PRAYER_SOUND = "sohba_prayer_alerts_v3"
+    const val CHANNEL_REMINDER_NORMAL = "sohba_reminders_normal_v1"
     const val CHANNEL_SOHBA_REMINDER = "sohba_prayer_reminder_v2"
     const val CHANNEL_ADHAN = "sohba_adhan_overlay_channel"
     const val CHANNEL_WAKE_PROMPT = "sohba_wake_prompt_channel"
@@ -45,9 +48,21 @@ object ReminderNotifier {
         "صَلُّوا عَلَى مَنْ يُنَادِي يَوْمَ الْقِيَامَةِ: أُمَّتِي أُمَّتِي ﷺ"
     )
 
+    fun prayerSoundChannelId(context: Context): String {
+        val toneUri = WakeAlarmService.resolveAlarmSoundUri(context)?.toString().orEmpty()
+        val hash = (toneUri.hashCode() and 0x7FFFFFFF).toString(36)
+        return "${CHANNEL_PRAYER_SOUND}_$hash"
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val activePrayerSoundId = prayerSoundChannelId(context)
+            runCatching {
+                manager.notificationChannels
+                    .filter { it.id.startsWith("sohba_prayer_alerts_") && it.id != activePrayerSoundId }
+                    .forEach { manager.deleteNotificationChannel(it.id) }
+            }
             val prayerChannel = NotificationChannel(
                 CHANNEL_PRAYER,
                 context.getString(R.string.prayer_channel_name),
@@ -56,6 +71,50 @@ object ReminderNotifier {
                 description = context.getString(R.string.prayer_channel_desc)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 450, 200, 450, 200, 450)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            }
+            val prayerSoundChannel = NotificationChannel(
+                activePrayerSoundId,
+                "تنبيهات الصلاة والفجر بصوت واضح",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "إشعارات ما قبل الأذان والفجر والأذكار بصوت مسموع واهتزاز"
+                enableVibration(true)
+                enableLights(true)
+                setShowBadge(true)
+                setBypassDnd(true)
+                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                val soundUri = WakeAlarmService.resolveAlarmSoundUri(context)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                setSound(
+                    soundUri,
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            }
+            val normalReminderChannel = NotificationChannel(
+                CHANNEL_REMINDER_NORMAL,
+                "تذكيرات الأذكار والصيام والصلوات",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "إشعارات أذكار الصباح والمساء وما قبل الصلاة والختمة والصيام (تحترم الوضع الصامت)"
+                enableVibration(true)
+                enableLights(true)
+                setShowBadge(true)
+                setBypassDnd(false)
+                vibrationPattern = longArrayOf(0, 350, 180, 350)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setSound(
                     RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
@@ -158,6 +217,8 @@ object ReminderNotifier {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(prayerChannel)
+            manager.createNotificationChannel(prayerSoundChannel)
+            manager.createNotificationChannel(normalReminderChannel)
             manager.createNotificationChannel(sohbaReminderChannel)
             manager.createNotificationChannel(adhanChannel)
             manager.createNotificationChannel(wakeChannel)
@@ -193,20 +254,38 @@ object ReminderNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val isHigh = channelId == CHANNEL_PRAYER ||
+            channelId == CHANNEL_PRAYER_SOUND ||
+            channelId == CHANNEL_REMINDER_NORMAL ||
             channelId == CHANNEL_SOHBA_REMINDER ||
             channelId == CHANNEL_ADHAN ||
             channelId == CHANNEL_WAKE_PROMPT
-        val notification = NotificationCompat.Builder(context, channelId)
+        val effectiveChannelId = if (channelId == CHANNEL_PRAYER_SOUND) {
+            prayerSoundChannelId(context)
+        } else {
+            channelId
+        }
+        val notification = NotificationCompat.Builder(context, effectiveChannelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(if (isHigh) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(if (isHigh) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (isHigh) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_SOCIAL)
             .apply {
                 if (isHigh) {
-                    setDefaults(NotificationCompat.DEFAULT_ALL)
-                    setVibrate(longArrayOf(0, 450, 200, 450))
+                    setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+                    setVibrate(
+                        if (channelId == CHANNEL_REMINDER_NORMAL) longArrayOf(0, 350, 180, 350)
+                        else longArrayOf(0, 450, 200, 450)
+                    )
+                    if (channelId == CHANNEL_PRAYER_SOUND) {
+                        val soundUri = WakeAlarmService.resolveAlarmSoundUri(context)
+                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        soundUri?.let { setSound(it) }
+                    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { setSound(it) }
+                    }
                 }
             }
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -503,6 +582,7 @@ object ReminderNotifier {
 
     private const val DHIKR_CYCLE_PREFS = "sohba_dhikr_cycle"
     private const val KEY_DHIKR_STEP = "step_index"
+    private const val KEY_DHIKR_NEXT_TRIGGER = "next_trigger_ms"
 
     fun nextDailyTriggerMillis(
         targetMinOfDay: Int,
@@ -562,11 +642,22 @@ object ReminderNotifier {
 
     /**
      * Schedules a self-rescheduling 30-minute rotating Salawat & Dhikr reminder
-     * using exact wakeups when allowed and persisting the rotation step.
+     * using exact wakeups when allowed and persisting both the rotation step and next trigger time
+     * so unrelated settings changes do not reset the countdown.
      */
-    fun scheduleHalfHourDhikr(context: Context, stepIndex: Int = -1) {
+    fun scheduleHalfHourDhikr(
+        context: Context,
+        stepIndex: Int = -1,
+        onlyIfNotScheduled: Boolean = false
+    ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val sp = context.applicationContext.getSharedPreferences(DHIKR_CYCLE_PREFS, Context.MODE_PRIVATE)
+        if (onlyIfNotScheduled) {
+            val existing = sp.getLong(KEY_DHIKR_NEXT_TRIGGER, 0L)
+            if (existing > System.currentTimeMillis() + 15_000L) {
+                return
+            }
+        }
         val resolvedStep = if (stepIndex >= 0) {
             (stepIndex % HALF_HOUR_SALAWAT_AND_ADHKAR.size).also {
                 sp.edit().putInt(KEY_DHIKR_STEP, it).apply()
@@ -575,6 +666,7 @@ object ReminderNotifier {
             sp.getInt(KEY_DHIKR_STEP, 0) % HALF_HOUR_SALAWAT_AND_ADHKAR.size
         }
         val nextTrigger = System.currentTimeMillis() + 30L * 60_000L
+        sp.edit().putLong(KEY_DHIKR_NEXT_TRIGGER, nextTrigger).apply()
         val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
             putExtra("isHalfHourDhikr", true)
             putExtra("dhikrIndex", resolvedStep)
@@ -812,7 +904,39 @@ object ReminderNotifier {
     }
 
     fun cancelHalfHourDhikr(context: Context) {
+        context.applicationContext.getSharedPreferences(DHIKR_CYCLE_PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_DHIKR_NEXT_TRIGGER)
+            .apply()
         cancelAlarm(context, REQ_HALF_HOUR_DHIKR)
+    }
+
+    /**
+     * Recomputes the prayer schedule for [dayOffset] days ahead using the user's saved city/GPS
+     * and calculation method so self-rescheduling alarms never drift by minutes each day.
+     */
+    fun computePrayerSchedule(
+        prefs: com.example.data.local.UserPrefsState,
+        dayOffset: Int = 0
+    ): com.example.util.PrayerSchedule {
+        val city = com.example.data.model.CityPresets.firstOrNull { it.id == prefs.cityId }
+            ?: com.example.data.model.CityPresets.first()
+        val lat = if (prefs.useGps) prefs.gpsLat else city.lat
+        val lon = if (prefs.useGps) prefs.gpsLon else city.lon
+        val cal = Calendar.getInstance().apply {
+            if (dayOffset != 0) add(Calendar.DAY_OF_YEAR, dayOffset)
+        }
+        val tz = if (prefs.useGps) {
+            cal.timeZone.getOffset(cal.timeInMillis) / 3_600_000.0
+        } else {
+            com.example.util.PrayerTimesCalculator.tzOffsetHours(city.timeZoneId, cal)
+        }
+        return com.example.util.PrayerTimesCalculator.calculate(
+            lat = lat,
+            lon = lon,
+            tzOffsetHours = tz,
+            method = com.example.data.model.CalculationMethod.fromKey(prefs.calculationMethod),
+            calendar = cal
+        )
     }
 }
 
@@ -832,9 +956,25 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             val targetMin = intent.getIntExtra("targetMinOfDay", -1)
             val title = intent.getStringExtra("title") ?: "أذكار اليوم والليلة 🤍"
             val body = intent.getStringExtra("body") ?: "حصّن نفسك بذكر الله اليوم"
-            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER, id, title, body)
-            if (targetMin in 0..1439) {
-                ReminderNotifier.scheduleDailyClockAlarm(context, id, targetMin, title, body)
+            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_REMINDER_NORMAL, id, title, body)
+            val nextTarget = runCatching {
+                val p = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.data.local.UserPreferences(context).state.first()
+                }
+                val tomorrowSched = ReminderNotifier.computePrayerSchedule(p, dayOffset = 1)
+                when (id) {
+                    6300 -> tomorrowSched.timesMinutes[com.example.data.model.PrayerType.FAJR]?.let { (it + 20) % 1440 }
+                    6301 -> tomorrowSched.timesMinutes[com.example.data.model.PrayerType.ASR]?.let { (it + 20) % 1440 }
+                    in 6200..6204 -> {
+                        val trackable = com.example.data.model.PrayerType.entries.filter { it.isTrackable }
+                        val prayer = trackable.getOrNull(id - 6200)
+                        prayer?.let { tomorrowSched.timesMinutes[it]?.plus(10)?.rem(1440) }
+                    }
+                    else -> null
+                }
+            }.getOrNull() ?: targetMin
+            if (nextTarget in 0..1439) {
+                ReminderNotifier.scheduleDailyClockAlarm(context, id, nextTarget, title, body)
             }
             return
         }
@@ -846,7 +986,7 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             val id = intent.getIntExtra("id", ReminderNotifier.REQ_FASTING_SUN_NIGHT)
             val title = intent.getStringExtra("title") ?: "تذكير الصحبة الصالحة 🤍"
             val body = intent.getStringExtra("body").orEmpty()
-            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER, id, title, body)
+            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_REMINDER_NORMAL, id, title, body)
             ReminderNotifier.scheduleSingleWeeklyReminder(context, id, dow, hour, minute, title, body)
             return
         }
@@ -858,9 +998,18 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             val preMinutes = intent.getIntExtra("preMinutes", 10)
             val title = intent.getStringExtra("title") ?: "اقترب وقت صلاة $prayerLabel 🕌"
             val body = intent.getStringExtra("body") ?: "متبقي $preMinutes دقائق على أذان $prayerLabel — توضأ واستعد للصلاة 🤍"
-            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER, id, title, body)
-            if (prayerMinOfDay in 0..1439) {
-                ReminderNotifier.schedulePrePrayerAlarm(context, id, prayerLabel, prayerMinOfDay, preMinutes)
+            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_REMINDER_NORMAL, id, title, body)
+            val nextPrayerMin = runCatching {
+                val p = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.data.local.UserPreferences(context).state.first()
+                }
+                val tomorrowSched = ReminderNotifier.computePrayerSchedule(p, dayOffset = 1)
+                val trackable = com.example.data.model.PrayerType.entries.filter { it.isTrackable }
+                val prayer = trackable.getOrNull(id - 1100)
+                prayer?.let { tomorrowSched.timesMinutes[it] }
+            }.getOrNull() ?: prayerMinOfDay
+            if (nextPrayerMin in 0..1439) {
+                ReminderNotifier.schedulePrePrayerAlarm(context, id, prayerLabel, nextPrayerMin, preMinutes)
             }
             return
         }
@@ -871,7 +1020,7 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             val juz = saved.second
             ReminderNotifier.showNotification(
                 context,
-                ReminderNotifier.CHANNEL_PRAYER,
+                ReminderNotifier.CHANNEL_REMINDER_NORMAL,
                 ReminderNotifier.REQ_HOURLY_KHATMAH,
                 "تذكير ورد الختمة الجماعية • الجزء $juz 📖",
                 "حجزت الجزء $juz في الختمة رقم $round — عليك ورد لازم تقرأه اليوم عشان تكتمل الختمة مع الصحبة 🤍"
@@ -887,21 +1036,29 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 ?: if (dow == Calendar.WEDNESDAY) "بكرة الخميس صيام سنة 🌙" else "بكرة الإثنين صيام سنة 🌙"
             val body = intent.getStringExtra("body")
                 ?: "لا تنسَ نية الصيام ووجبة السحور — «تُعرض الأعمال يوم الإثنين والخميس فأحب أن يُعرض عملي وأنا صائم» 🤍"
-            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER, id, title, body)
+            ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_REMINDER_NORMAL, id, title, body)
             // Re-arm immediately for next week so every Sunday & Wednesday night fires automatically
             ReminderNotifier.scheduleSingleFastingNightAlarm(context, id, dow, title, body)
             return
         }
 
         if (isAutoFajrWake) {
-            val fajrMin = intent.getIntExtra("fajrMinutes", 4 * 60 + 45)
+            val fallbackFajrMin = intent.getIntExtra("fajrMinutes", 4 * 60 + 45)
             val minutesBefore = intent.getIntExtra("minutesBefore", ReminderNotifier.AUTO_FAJR_WAKE_MINUTES_BEFORE)
 
-            // Re-arm for tomorrow immediately so every single day triggers automatically
-            ReminderNotifier.scheduleAutoFajrWakeAlarm(context, fajrMin, minutesBefore)
+            val tomorrowFajrMin = runCatching {
+                val p = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.data.local.UserPreferences(context).state.first()
+                }
+                ReminderNotifier.computePrayerSchedule(p, dayOffset = 1).timesMinutes[com.example.data.model.PrayerType.FAJR]
+            }.getOrNull() ?: fallbackFajrMin
 
-            // Skip only if user already explicitly marked awake/prayed today
-            if (FajrWakeHelper.isAwakeToday(context)) return
+            // Re-arm for tomorrow's actual calculated Fajr time immediately
+            ReminderNotifier.scheduleAutoFajrWakeAlarm(context, tomorrowFajrMin, minutesBefore)
+
+            // Skip only if current active account already explicitly marked awake/prayed today
+            val activeUid = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
+            if (FajrWakeHelper.isAwakeTodayForUid(context, activeUid)) return
 
             runCatching {
                 val pm = context.getSystemService(PowerManager::class.java)
@@ -931,15 +1088,33 @@ class PrayerReminderReceiver : BroadcastReceiver() {
             val adhanUrl = intent.getStringExtra("adhanUrl") ?: "https://cdn.aladhan.com/audio/adhans/a1.mp3"
             val fallbackUrl = intent.getStringExtra("fallbackUrl") ?: "https://cdn.aladhan.com/audio/adhans/a2.mp3"
 
-            // Immediately re-arm tomorrow's Adhan alarm (+24h) so Adhan keeps firing even if the app isn't reopened
+            // Immediately re-arm tomorrow's actual calculated Adhan time (zero daily drift!)
             if (reqId in 6000..6010) {
-                val nextTrigger = System.currentTimeMillis() + 24L * 60L * 60_000L
+                val (nextTrigger, nextTimeText) = runCatching {
+                    val p = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                        com.example.data.local.UserPreferences(context).state.first()
+                    }
+                    val tomorrowSched = ReminderNotifier.computePrayerSchedule(p, dayOffset = 1)
+                    val trackable = com.example.data.model.PrayerType.entries.filter { it.isTrackable }
+                    val prayer = trackable.getOrNull(reqId - 6000)
+                    val min = prayer?.let { tomorrowSched.timesMinutes[it] }
+                    if (min != null) {
+                        val cal = Calendar.getInstance().apply {
+                            add(Calendar.DAY_OF_YEAR, 1)
+                            set(Calendar.HOUR_OF_DAY, min / 60)
+                            set(Calendar.MINUTE, min % 60)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        cal.timeInMillis to com.example.util.PrayerTimesCalculator.formatMinutes12h(min)
+                    } else null
+                }.getOrNull() ?: (System.currentTimeMillis() + 24L * 60L * 60_000L to prayerTimeText)
                 ReminderNotifier.scheduleExactAdhanAlarm(
                     context = context,
                     requestCode = reqId,
                     triggerAtMillis = nextTrigger,
                     prayerLabel = prayerLabel,
-                    prayerTimeText = prayerTimeText,
+                    prayerTimeText = nextTimeText,
                     muadhinName = muadhinName,
                     adhanUrl = adhanUrl,
                     fallbackUrl = fallbackUrl,
@@ -989,6 +1164,6 @@ class PrayerReminderReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: "تذكير بالصلاة"
         val body = intent.getStringExtra("body") ?: "حان وقت الصلاة — حيَّ على الفلاح"
         val id = intent.getIntExtra("id", 1001)
-        ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER, id, title, body)
+        ReminderNotifier.showNotification(context, ReminderNotifier.CHANNEL_PRAYER_SOUND, id, title, body)
     }
 }

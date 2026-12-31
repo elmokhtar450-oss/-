@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.notifications.WakeAlarmService
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,6 +66,43 @@ fun PrayerRemindersScreen(
             vm.setAllPrayerRemindersEnabled(true)
         } else {
             vm.showToast("يمكنك تفعيل الإشعارات من إعدادات الهاتف")
+        }
+    }
+
+    var isPreviewingTone by remember { mutableStateOf(false) }
+    var isAlarmMuted by remember(context) {
+        mutableStateOf(WakeAlarmService.isAlarmVolumeMuted(context))
+    }
+    LaunchedEffect(isPreviewingTone) {
+        isAlarmMuted = WakeAlarmService.isAlarmVolumeMuted(context)
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        isAlarmMuted = WakeAlarmService.isAlarmVolumeMuted(context)
+    }
+    DisposableEffect(Unit) {
+        onDispose { WakeAlarmService.stopTonePreview() }
+    }
+
+    val tonePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            @Suppress("DEPRECATION")
+            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            if (pickedUri != null) {
+                val title = runCatching {
+                    RingtoneManager.getRingtone(context, pickedUri)?.getTitle(context)
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "نغمة منبه مخصصة"
+                WakeAlarmService.stopTonePreview()
+                isPreviewingTone = false
+                vm.setAutoFajrWakeTone(pickedUri.toString(), title)
+            } else {
+                vm.setAutoFajrWakeTone(WakeAlarmService.TONE_PRESET_ALARM, WakeAlarmService.DEFAULT_TONE_LABEL)
+            }
         }
     }
 
@@ -478,14 +520,130 @@ fun PrayerRemindersScreen(
                             fontWeight = FontWeight.Bold
                         )
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(listOf(5, 10, 15, 20, 30), key = { "fwake_m_$it" }) { m ->
+                            items(listOf(5, 10, 15, 20, 30, 45, 60), key = { "fwake_m_$it" }) { m ->
                                 FilterChip(
                                     selected = prefs.autoFajrWakeMinutesBefore == m,
                                     enabled = prefs.autoFajrWakeEnabled,
                                     onClick = { vm.setAutoFajrWakeSettings(true, m) },
                                     label = { Text("قبل $m د") },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("wake_before_chip_$m")
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Text(
+                            "نغمة منبه الفجر (تون المنبه):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MusicNote,
+                                    contentDescription = "نغمة منبه الفجر",
+                                    tint = MosqueEmerald
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        prefs.autoFajrWakeToneLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        if (isAlarmMuted) "تنبيه: صوت المنبه على هاتفك مكتوم حالياً!"
+                                        else "سيعمل هذا الصوت عند رن منبه الفجر ونداء «أنت صاحي»",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isAlarmMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        val tonePresets = remember {
+                            listOf(
+                                WakeAlarmService.TONE_PRESET_ALARM to "المنبه الافتراضي",
+                                WakeAlarmService.TONE_PRESET_RINGTONE to "رنين عالي",
+                                WakeAlarmService.TONE_PRESET_NOTIFICATION to "تنبيه واضح"
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tonePresets, key = { "tone_preset_${it.first}" }) { (spec, label) ->
+                                FilterChip(
+                                    selected = prefs.autoFajrWakeToneUri == spec,
+                                    onClick = {
+                                        WakeAlarmService.stopTonePreview()
+                                        isPreviewingTone = false
+                                        vm.setAutoFajrWakeTone(spec, label)
+                                    },
+                                    label = { Text(label) },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val existingUri = WakeAlarmService.resolveAlarmSoundUri(context, prefs.autoFajrWakeToneUri)
+                                    val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "اختر نغمة منبه الفجر")
+                                        existingUri?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, it) }
+                                    }
+                                    runCatching { tonePickerLauncher.launch(intent) }
+                                        .onFailure { vm.showToast("تعذر فتح منتقي النغمات على هذا الجهاز") }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("pick_fajr_tone_btn")
+                            ) {
+                                Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("اختيار من الهاتف", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (isPreviewingTone) {
+                                        WakeAlarmService.stopTonePreview()
+                                        isPreviewingTone = false
+                                    } else {
+                                        val ok = WakeAlarmService.previewAlarmTone(context, prefs.autoFajrWakeToneUri)
+                                        isPreviewingTone = ok
+                                        if (!ok) vm.showToast("تعذر تشغيل معاينة النغمة")
+                                    }
+                                },
+                                colors = if (isPreviewingTone) {
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                } else ButtonDefaults.filledTonalButtonColors(),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("preview_fajr_tone_btn")
+                            ) {
+                                Icon(
+                                    if (isPreviewingTone) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPreviewingTone) "إيقاف المعاينة" else "تجربة النغمة",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isPreviewingTone) "إيقاف" else "تجربة")
                             }
                         }
 

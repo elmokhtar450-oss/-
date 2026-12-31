@@ -33,8 +33,17 @@ class SohbaAlertService : Service() {
     private val registrations = mutableListOf<ListenerRegistration>()
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
     private var activeUid: String? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingWakeupRetry: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w(TAG, "SohbaAlertService reached OS fgs timeout (type=$fgsType); stopping cleanly.")
+        detachListeners()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -95,11 +104,12 @@ class SohbaAlertService : Service() {
 
         fun handleReminderDocs(docs: List<DocumentSnapshot>) {
             val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
+            val curToday = com.example.data.cloud.CloudConstants.todayDateKey()
             for (doc in docs) {
                 val rem = doc.toObject(CloudPrayerReminder::class.java, estimate) ?: continue
                 val remId = rem.id.ifBlank { doc.id }
                 val createdMs = rem.createdAt?.toDate()?.time
-                    ?: if (rem.dateKey == todayKey || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
+                    ?: if (rem.dateKey == curToday || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
                 val key = "rem_$remId"
                 if (remId.isNotBlank() && rem.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
                     markNotified(key)
@@ -115,29 +125,45 @@ class SohbaAlertService : Service() {
         }
 
         fun handleWakeupPingDocs(docs: List<DocumentSnapshot>) {
-            val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
+            val cutoffMs = System.currentTimeMillis() - 90L * 60_000L
+            val curToday = com.example.data.cloud.CloudConstants.todayDateKey()
+            var hasWaitingForWindow = false
             for (doc in docs) {
                 val ping = doc.toObject(CloudWakeupPing::class.java, estimate) ?: continue
                 val pingId = ping.id.ifBlank { doc.id }
                 val createdMs = ping.createdAt?.toDate()?.time
-                    ?: if (ping.dateKey == todayKey || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
+                    ?: if (ping.dateKey == curToday || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
                 val key = "wake_$pingId"
-                if (
-                    pingId.isNotBlank() &&
-                    ping.status == "pending" &&
-                    createdMs >= cutoffMs &&
-                    !alreadyNotified(key) &&
-                    !FajrWakeHelper.isAwakeToday(this) &&
-                    FajrWakeHelper.isFajrWakeWindowActiveNow(this)
-                ) {
-                    markNotified(key)
-                    WakeAlarmService.start(
-                        context = this,
-                        docId = pingId,
-                        senderName = ping.senderName,
-                        message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
-                    )
+                if (pingId.isNotBlank() && ping.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
+                    val awakeToday = FajrWakeHelper.isAwakeTodayForUid(this, uid)
+                    val windowOpen = FajrWakeHelper.isFajrWakeWindowActiveNow(this)
+                    if (!awakeToday && windowOpen) {
+                        markNotified(key)
+                        WakeAlarmService.start(
+                            context = this,
+                            docId = pingId,
+                            senderName = ping.senderName,
+                            message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
+                        )
+                    } else if (!awakeToday) {
+                        hasWaitingForWindow = true
+                        android.util.Log.d(
+                            TAG,
+                            "Deferring wakeup ping $pingId until Fajr window opens"
+                        )
+                    }
                 }
+            }
+            pendingWakeupRetry?.let { mainHandler.removeCallbacks(it) }
+            pendingWakeupRetry = null
+            if (hasWaitingForWindow) {
+                val retry = Runnable {
+                    if (activeUid == uid) {
+                        handleWakeupPingDocs(docs)
+                    }
+                }
+                pendingWakeupRetry = retry
+                mainHandler.postDelayed(retry, 60_000L)
             }
         }
 
@@ -309,6 +335,8 @@ class SohbaAlertService : Service() {
     }
 
     private fun detachListeners() {
+        pendingWakeupRetry?.let { mainHandler.removeCallbacks(it) }
+        pendingWakeupRetry = null
         registrations.forEach { runCatching { it.remove() } }
         registrations.clear()
         activeUid = null

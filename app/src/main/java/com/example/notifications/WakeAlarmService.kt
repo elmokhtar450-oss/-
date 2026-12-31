@@ -7,8 +7,11 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -18,6 +21,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -26,13 +30,15 @@ import java.util.Locale
 
 /**
  * Non-stop urgent wake-up alarm ForegroundService.
- * When someone presses "صحّيه", this wakes the screen over ANY app (e.g., TikTok) or lockscreen,
- * loops a loud alarm tone + continuous vibration + repeating Arabic TTS ("يلا اصحى"),
- * and DOES NOT STOP until the user explicitly taps "صحيت" or "صلّيت".
+ * Uses the user's chosen alarm tone URI (with MediaPlayer + Ringtone + ToneGenerator fallback
+ * chain so it can NEVER ring silently), continuous vibration, and repeating Arabic TTS.
  */
 class WakeAlarmService : Service() {
 
+    private var mediaPlayer: MediaPlayer? = null
     private var ringtone: Ringtone? = null
+    private var toneGenerator: ToneGenerator? = null
+    private var toneLoop: Runnable? = null
     private var tts: TextToSpeech? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -45,6 +51,7 @@ class WakeAlarmService : Service() {
     private var currentDocId = ""
     private var volumeDownDetector: VolumeDownDetector? = null
     private var isStopped = false
+    private var playbackToken = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,6 +71,7 @@ class WakeAlarmService : Service() {
 
         acquireWakeLock()
         requestAlarmFocus()
+        ensureAudibleAlarmVolume()
         ReminderNotifier.ensureChannels(this)
 
         // Allow silencing the wake alarm with hardware Volume Down BOTH outside and inside the app
@@ -164,23 +172,129 @@ class WakeAlarmService : Service() {
         }
     }
 
-    private fun startLoopingAlarmTone() {
+    private fun ensureAudibleAlarmVolume() {
         runCatching {
-            ringtone?.stop()
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ringtone = RingtoneManager.getRingtone(applicationContext, uri)?.apply {
-                audioAttributes = AudioAttributes.Builder()
+            val am = audioManager ?: getSystemService(AudioManager::class.java) ?: return
+            val current = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            if (current == 0 && max > 0) {
+                val target = (max * 0.7f).toInt().coerceAtLeast(1)
+                am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
+            }
+        }
+    }
+
+    private fun startLoopingAlarmTone() {
+        stopTonePlayers()
+        val token = ++playbackToken
+        val candidateUris = buildCandidateAlarmUris(applicationContext, getAlarmToneUri(applicationContext))
+        tryStartAlarmUriAsync(candidateUris, 0, token)
+    }
+
+    private fun tryStartAlarmUriAsync(candidateUris: List<Uri>, index: Int, token: Long) {
+        if (isStopped || token != playbackToken) return
+        if (index >= candidateUris.size) {
+            startRingtoneOrToneFallback(candidateUris, token)
+            return
+        }
+        val uri = candidateUris[index]
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(applicationContext, uri)
+                isLooping = true
+                setVolume(1f, 1f)
+                setOnPreparedListener { player ->
+                    if (isStopped || token != playbackToken) {
+                        runCatching { player.release() }
+                        return@setOnPreparedListener
+                    }
+                    runCatching { player.start() }.onFailure { e ->
+                        Log.w(TAG, "MediaPlayer start failed for alarm uri=$uri", e)
+                        releaseCurrentMediaPlayer()
+                        tryStartAlarmUriAsync(candidateUris, index + 1, token)
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (token == playbackToken && !isStopped) {
+                        releaseCurrentMediaPlayer()
+                        tryStartAlarmUriAsync(candidateUris, index + 1, token)
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        }.onFailure { e ->
+            Log.w(TAG, "MediaPlayer setup failed for alarm uri=$uri", e)
+            releaseCurrentMediaPlayer()
+            tryStartAlarmUriAsync(candidateUris, index + 1, token)
+        }
+    }
+
+    private fun releaseCurrentMediaPlayer() {
+        runCatching {
+            mediaPlayer?.setOnPreparedListener(null)
+            mediaPlayer?.setOnErrorListener(null)
+            if (mediaPlayer?.isPlaying == true) mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+    }
+
+    private fun startRingtoneOrToneFallback(candidateUris: List<Uri>, token: Long) {
+        if (isStopped || token != playbackToken) return
+        // Layer 2: Ringtone API fallback
+        for (uri in candidateUris) {
+            val started = runCatching {
+                val rt = RingtoneManager.getRingtone(applicationContext, uri) ?: return@runCatching false
+                rt.audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    isLooping = true
+                    rt.isLooping = true
                 }
-                play()
-            }
+                rt.play()
+                ringtone = rt
+                true
+            }.onFailure { e ->
+                Log.w(TAG, "Ringtone fallback failed for uri=$uri", e)
+            }.getOrDefault(false)
+            if (started) return
         }
+
+        // Layer 3: Guaranteed audible ToneGenerator beep loop if device has no working ringtone URI
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+            toneGenerator = tg
+            toneLoop = object : Runnable {
+                override fun run() {
+                    if (isStopped || token != playbackToken) return
+                    runCatching { tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 650) }
+                    mainHandler.postDelayed(this, 1_100L)
+                }
+            }
+            mainHandler.post(toneLoop!!)
+        }.onFailure { e ->
+            Log.w(TAG, "ToneGenerator fallback failed", e)
+        }
+    }
+
+    private fun stopTonePlayers() {
+        playbackToken++
+        toneLoop?.let { mainHandler.removeCallbacks(it) }
+        toneLoop = null
+        releaseCurrentMediaPlayer()
+        runCatching { ringtone?.stop() }
+        ringtone = null
+        runCatching { toneGenerator?.release() }
+        toneGenerator = null
     }
 
     private fun startContinuousVibration() {
@@ -203,10 +317,14 @@ class WakeAlarmService : Service() {
     }
 
     private fun startRepeatingArabicVoice() {
+        speakLoop?.let { mainHandler.removeCallbacks(it) }
+        speakLoop = null
+        val voiceToken = playbackToken
         runCatching {
+            tts?.stop()
             tts?.shutdown()
             tts = TextToSpeech(applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS && !isStopped) {
+                if (status == TextToSpeech.SUCCESS && !isStopped && voiceToken == playbackToken) {
                     val engine = tts ?: return@TextToSpeech
                     engine.language = Locale("ar", "EG")
                     engine.setSpeechRate(0.92f)
@@ -218,7 +336,7 @@ class WakeAlarmService : Service() {
                     )
                     speakLoop = object : Runnable {
                         override fun run() {
-                            if (isStopped) return
+                            if (isStopped || voiceToken != playbackToken) return
                             runCatching {
                                 engine.speak(currentPhrase, TextToSpeech.QUEUE_FLUSH, null, "wake_tts")
                             }
@@ -238,8 +356,7 @@ class WakeAlarmService : Service() {
         autoStopRunnable = null
         speakLoop?.let { mainHandler.removeCallbacks(it) }
         speakLoop = null
-        runCatching { ringtone?.stop() }
-        ringtone = null
+        stopTonePlayers()
         runCatching { vibrator?.cancel() }
         vibrator = null
         runCatching {
@@ -268,6 +385,7 @@ class WakeAlarmService : Service() {
     }
 
     companion object {
+        private const val TAG = "WakeAlarmService"
         const val ACTION_STOP = "com.example.notifications.ACTION_STOP_WAKE_ALARM"
         const val EXTRA_DOC_ID = "doc_id"
         const val EXTRA_SENDER_NAME = "sender_name"
@@ -275,6 +393,17 @@ class WakeAlarmService : Service() {
         const val NOTIFICATION_ID = 9301
         private const val PREFS_NAME = "sohba_wake_prefs"
         private const val KEY_DURATION_MINUTES = "auto_wake_duration_minutes"
+        private const val KEY_TONE_URI = "auto_wake_tone_uri"
+        private const val KEY_TONE_LABEL = "auto_wake_tone_label"
+
+        const val TONE_PRESET_ALARM = "preset:alarm"
+        const val TONE_PRESET_RINGTONE = "preset:ringtone"
+        const val TONE_PRESET_NOTIFICATION = "preset:notification"
+        const val DEFAULT_TONE_LABEL = "نغمة المنبه الافتراضية"
+
+        private var previewMediaPlayer: MediaPlayer? = null
+        private var previewRingtone: Ringtone? = null
+        private var previewToneGen: ToneGenerator? = null
 
         fun saveDurationMinutes(context: Context, minutes: Int) {
             val safe = if (minutes <= 0) 0 else minutes.coerceIn(1, 30)
@@ -290,6 +419,155 @@ class WakeAlarmService : Service() {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getInt(KEY_DURATION_MINUTES, 5)
                 .let { if (it <= 0) 0 else it.coerceIn(1, 30) }
+
+        fun saveAlarmTone(context: Context, uriString: String, label: String) {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TONE_URI, uriString.trim())
+                .putString(KEY_TONE_LABEL, label.trim().ifBlank { DEFAULT_TONE_LABEL })
+                .apply()
+        }
+
+        fun getAlarmToneUri(context: Context): String =
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_TONE_URI, TONE_PRESET_ALARM)
+                .orEmpty()
+                .ifBlank { TONE_PRESET_ALARM }
+
+        fun getAlarmToneLabel(context: Context): String =
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_TONE_LABEL, DEFAULT_TONE_LABEL)
+                .orEmpty()
+                .ifBlank { DEFAULT_TONE_LABEL }
+
+        fun resolveAlarmSoundUri(context: Context, toneSpec: String = getAlarmToneUri(context)): Uri? {
+            return buildCandidateAlarmUris(context, toneSpec).firstOrNull()
+        }
+
+        fun buildCandidateAlarmUris(context: Context, toneSpec: String): List<Uri> {
+            val list = mutableListOf<Uri>()
+            when (toneSpec) {
+                "", TONE_PRESET_ALARM -> {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { list += it }
+                }
+                TONE_PRESET_RINGTONE -> {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { list += it }
+                }
+                TONE_PRESET_NOTIFICATION -> {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { list += it }
+                }
+                else -> {
+                    runCatching { Uri.parse(toneSpec) }.getOrNull()?.let { list += it }
+                }
+            }
+            RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)?.let { list += it }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { list += it }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)?.let { list += it }
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let { list += it }
+            return list.distinct()
+        }
+
+        fun isAlarmVolumeMuted(context: Context): Boolean {
+            val am = context.getSystemService(AudioManager::class.java) ?: return false
+            return runCatching { am.getStreamVolume(AudioManager.STREAM_ALARM) == 0 }.getOrDefault(false)
+        }
+
+        private var previewToken = 0L
+
+        fun previewAlarmTone(context: Context, toneSpec: String = getAlarmToneUri(context)): Boolean {
+            stopTonePreview()
+            val token = ++previewToken
+            val appCtx = context.applicationContext
+            val uris = buildCandidateAlarmUris(appCtx, toneSpec)
+            return startPreviewAsync(appCtx, uris, 0, token)
+        }
+
+        private fun startPreviewAsync(appCtx: Context, uris: List<Uri>, index: Int, token: Long): Boolean {
+            if (token != previewToken) return false
+            if (index >= uris.size) {
+                return startPreviewFallback(appCtx, uris, token)
+            }
+            val uri = uris[index]
+            val started = runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(appCtx, uri)
+                    isLooping = true
+                    setVolume(1f, 1f)
+                    setOnPreparedListener { player ->
+                        if (token != previewToken) {
+                            runCatching { player.release() }
+                            return@setOnPreparedListener
+                        }
+                        runCatching { player.start() }.onFailure {
+                            runCatching {
+                                previewMediaPlayer?.release()
+                            }
+                            previewMediaPlayer = null
+                            startPreviewAsync(appCtx, uris, index + 1, token)
+                        }
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        if (token == previewToken) {
+                            runCatching { previewMediaPlayer?.release() }
+                            previewMediaPlayer = null
+                            startPreviewAsync(appCtx, uris, index + 1, token)
+                        }
+                        true
+                    }
+                    prepareAsync()
+                }
+                previewMediaPlayer = mp
+                true
+            }.getOrDefault(false)
+            return if (started) true else startPreviewAsync(appCtx, uris, index + 1, token)
+        }
+
+        private fun startPreviewFallback(appCtx: Context, uris: List<Uri>, token: Long): Boolean {
+            if (token != previewToken) return false
+            for (uri in uris) {
+                val ok = runCatching {
+                    val rt = RingtoneManager.getRingtone(appCtx, uri) ?: return@runCatching false
+                    rt.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    rt.play()
+                    previewRingtone = rt
+                    true
+                }.getOrDefault(false)
+                if (ok) return true
+            }
+            return runCatching {
+                val tg = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+                previewToneGen = tg
+                tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1200)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun stopTonePreview() {
+            previewToken++
+            runCatching {
+                previewMediaPlayer?.setOnPreparedListener(null)
+                previewMediaPlayer?.setOnErrorListener(null)
+                if (previewMediaPlayer?.isPlaying == true) previewMediaPlayer?.stop()
+                previewMediaPlayer?.release()
+            }
+            previewMediaPlayer = null
+            runCatching { previewRingtone?.stop() }
+            previewRingtone = null
+            runCatching { previewToneGen?.release() }
+            previewToneGen = null
+        }
 
         fun start(
             context: Context,

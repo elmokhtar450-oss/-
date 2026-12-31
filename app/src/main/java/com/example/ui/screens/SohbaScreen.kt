@@ -160,7 +160,7 @@ fun SohbaScreen(
                 onSendWakeupPing = { member ->
                     cloudVm?.sendWakeupPing(member, isFajrWindowOpen = isFajrOpen)
                 },
-                onFajrClosedHint = { vm.showToast("زر «أنت صاحي؟» متاح وقت الفجر فقط • $fajrWindowText") },
+                onFajrClosedHint = { vm.showToast("زر «أنت صاحي؟» يُفتح قبل أذان الفجر بنص ساعة • $fajrWindowText") },
                 onReplyWakeupPing = { ping, status ->
                     cloudVm?.replyWakeupPing(ping, status) {
                         vm.logPrayerByKey("fajr")
@@ -1082,7 +1082,10 @@ private fun GlobalLeaderboardTabContent(
 fun CompetitionsTabContent(
     quizzes: List<QuizEntity>,
     attempts: List<QuizAttemptEntity>,
-    onStartQuiz: (QuizEntity) -> Unit
+    onStartQuiz: (QuizEntity) -> Unit,
+    completedQuizKeys: Set<String> = emptySet(),
+    quizKeyFor: (QuizEntity) -> String = { "local_${it.id}" },
+    completedResultFor: (QuizEntity) -> Triple<Int, Int, Int>? = { null }
 ) {
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
@@ -1092,14 +1095,40 @@ fun CompetitionsTabContent(
             SohbaMiniBanner(
                 imageRes = R.drawable.img_adhkar_tasbih,
                 title = "المسابقات الدينية اليومية",
-                subtitle = "مؤقت لكل سؤال • اختبر معلوماتك واكسب نقاطاً وأوسمة"
+                subtitle = "محاولة واحدة لكل حساب • اختبر معلوماتك واكسب نقاطاً وأوسمة"
             )
         }
-        items(quizzes, key = { "quiz_${it.id}" }) { quiz ->
+        if (quizzes.isEmpty()) {
+            item(key = "comp_empty") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "لا توجد مسابقات منشورة حالياً — اسحب للتحديث.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        }
+        items(quizzes, key = { "quiz_${quizKeyFor(it)}" }) { quiz ->
+            val qKey = quizKeyFor(quiz)
+            val isCompleted = qKey in completedQuizKeys
+            val savedRes = if (isCompleted) completedResultFor(quiz) else null
+            val isGlobal = quiz.id < 0
             Card(
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isCompleted) {
+                        MosqueEmerald.copy(alpha = 0.08f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    }
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = if (isCompleted) 0.dp else 1.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1108,17 +1137,40 @@ fun CompetitionsTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PillTag(text = quiz.categoryLabel)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isGlobal) {
+                                PillTag(
+                                    text = "عالمي ✓",
+                                    containerColor = MosqueEmerald,
+                                    contentColor = Color.White
+                                )
+                            }
+                            PillTag(text = quiz.categoryLabel)
+                        }
                         PillTag(
-                            text = "+${quiz.rewardXp} نقطة",
-                            icon = Icons.Rounded.EmojiEvents,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            text = if (isCompleted) "تمت المحاولة ✓" else "+${quiz.rewardXp} نقطة",
+                            icon = if (isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.EmojiEvents,
+                            containerColor = if (isCompleted) MosqueEmerald else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (isCompleted) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(quiz.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(quiz.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (quiz.description.isNotBlank()) {
+                        Text(quiz.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (savedRes != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "نتيجتك: ${savedRes.first} / ${savedRes.second} • +${savedRes.third} نقطة (محاولة واحدة لكل حساب)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MosqueEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1131,8 +1183,11 @@ fun CompetitionsTabContent(
                         }
                         Button(
                             onClick = { onStartQuiz(quiz) },
+                            enabled = !isCompleted,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("start_quiz_${quiz.id}")
-                        ) { Text("ابدأ المسابقة") }
+                        ) {
+                            Text(if (isCompleted) "مكتملة ✓" else "ابدأ المسابقة")
+                        }
                     }
                 }
             }

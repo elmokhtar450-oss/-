@@ -164,6 +164,9 @@ interface SohbaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuizAttempt(attempt: QuizAttemptEntity)
 
+    @Query("DELETE FROM quiz_attempts")
+    suspend fun clearAllQuizAttempts()
+
     // Announcements & Audit Logs
     @Query("SELECT * FROM announcements ORDER BY createdAt DESC LIMIT 20")
     fun observeAnnouncements(): Flow<List<AnnouncementEntity>>

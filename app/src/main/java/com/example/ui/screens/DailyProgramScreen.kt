@@ -104,7 +104,7 @@ fun DailyProgramScreen(
     var openedItemIndex by remember { mutableStateOf<Int?>(null) }
     var dailyRelQuestionIdx by remember(todayDateKey) { mutableIntStateOf(-1) }
     var dailyGenQuestionIdx by remember(todayDateKey) { mutableIntStateOf(-1) }
-    val cloudPostAnswers = remember { mutableStateMapOf<String, Int>() }
+    val cloudPostAnswers = remember(prefs.activeUid) { mutableStateMapOf<String, Int>() }
 
     BackHandler(enabled = openedItemIndex != null) {
         openedItemIndex = null
@@ -125,6 +125,11 @@ fun DailyProgramScreen(
     val generalQs = remember(dailyPosts) { dailyPosts.filter { it.typeKey == "quiz_general" } }
     val cloudReligionQs = remember(cloudDailyPosts) { cloudDailyPosts.filter { it.sectionKey == "quiz_religion" } }
     val cloudGeneralQs = remember(cloudDailyPosts) { cloudDailyPosts.filter { it.sectionKey == "quiz_general" } }
+    val cloudExtraPosts = remember(cloudDailyPosts) {
+        cloudDailyPosts.filter {
+            it.sectionKey in setOf("hadith", "allah_name", "wird", "dhikr_3x")
+        }
+    }
     val mergedQuizzes = remember(cloudGlobalQuizzes, quizzes) {
         cloudGlobalQuizzes.map { it.quiz } + quizzes
     }
@@ -307,13 +312,30 @@ fun DailyProgramScreen(
         }
 
         if (activeItem.index == 3) {
+            val quizAttemptsTick by vm.quizAttemptsTick.collectAsState()
+            val cloudIdByQuizId = remember(cloudGlobalQuizzes) {
+                cloudGlobalQuizzes.associate { it.quiz.id to it.cloudId }
+            }
+            val completedQuizKeys = remember(mergedQuizzes, cloudIdByQuizId, quizAttemptsTick, prefs.activeUid) {
+                mergedQuizzes.mapNotNull { q ->
+                    val key = vm.quizKeyFor(q, cloudIdByQuizId[q.id])
+                    if (vm.hasCompletedQuiz(key)) key else null
+                }.toSet()
+            }
             CompetitionsTabContent(
                 quizzes = mergedQuizzes,
                 attempts = attempts,
+                completedQuizKeys = completedQuizKeys,
+                quizKeyFor = { q -> vm.quizKeyFor(q, cloudIdByQuizId[q.id]) },
+                completedResultFor = { q -> vm.getCompletedQuizResult(vm.quizKeyFor(q, cloudIdByQuizId[q.id])) },
                 onStartQuiz = { selected ->
                     val cloudMatch = cloudGlobalQuizzes.firstOrNull { it.quiz.id == selected.id }
                     if (cloudMatch != null) {
-                        vm.startCloudQuiz(cloudMatch.quiz, cloudMatch.questions.map { it.second })
+                        vm.startCloudQuiz(
+                            quiz = cloudMatch.quiz,
+                            questions = cloudMatch.questions.map { it.second },
+                            cloudId = cloudMatch.cloudId
+                        )
                     } else {
                         vm.startQuiz(selected)
                     }
@@ -561,12 +583,13 @@ fun DailyProgramScreen(
                             items(cloudReligionQs, key = { "cloud_relq_${it.id}" }) { cq ->
                                 val mapped = com.example.data.cloud.CloudQuizCodec.toDailyPostEntity(
                                     cq,
-                                    answeredIndex = cloudPostAnswers[cq.id] ?: -1
+                                    answeredIndex = cloudPostAnswers[cq.id] ?: vm.getSavedCloudPostAnswer("cloud_post_${cq.id}")
                                 )
                                 DailyQuestionCard(
                                     post = mapped,
                                     onSelectOption = { idx ->
                                         cloudPostAnswers[cq.id] = idx
+                                        vm.saveCloudPostAnswer("cloud_post_${cq.id}", idx)
                                         vm.recordQuestionAnswerXp(
                                             key = "cloud_post_${cq.id}",
                                             selectedIndex = idx,
@@ -744,6 +767,37 @@ fun DailyProgramScreen(
                                 )
                             }
                         }
+                        // 8) إضافات الإدارة العالمية للبرنامج اليومي (أحاديث، أسماء الله، أوراد، أذكار)
+                        if (cloudExtraPosts.isNotEmpty()) {
+                            item(key = "cloud_extra_posts_hdr") {
+                                SectionHeader(
+                                    title = "إضافات الإدارة اليومية (${cloudExtraPosts.size})",
+                                    subtitle = "محدّثة مباشرة لجميع مستخدمي التطبيق"
+                                )
+                            }
+                            items(cloudExtraPosts, key = { "cloud_extra_${it.id}" }) { post ->
+                                val badge = when (post.sectionKey) {
+                                    "hadith" -> "حديث من الإدارة"
+                                    "allah_name" -> "من أسماء الله الحسنى"
+                                    "wird" -> "ورد يومي من الإدارة"
+                                    "dhikr_3x" -> "ذكر من الإدارة"
+                                    else -> "إضافة عالمية"
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SacredTextCard(
+                                        badge = "$badge • ${post.title}",
+                                        arabicText = post.body,
+                                        footnote = post.answerText.ifBlank { post.subtitle }
+                                    )
+                                    ShareAndCopyRow(
+                                        shareTitle = post.title,
+                                        shareBody = "${post.body}\n${post.answerText.ifBlank { post.subtitle }}\n— الصحبة الصالحة",
+                                        onCopied = { vm.showToast("تم النسخ ✓") },
+                                        onListen = { vm.speakDhikr(post.body) }
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // 1: معلومات عامة
@@ -777,12 +831,13 @@ fun DailyProgramScreen(
                             items(cloudGeneralQs, key = { "cloud_genq_${it.id}" }) { cq ->
                                 val mapped = com.example.data.cloud.CloudQuizCodec.toDailyPostEntity(
                                     cq,
-                                    answeredIndex = cloudPostAnswers[cq.id] ?: -1
+                                    answeredIndex = cloudPostAnswers[cq.id] ?: vm.getSavedCloudPostAnswer("cloud_post_${cq.id}")
                                 )
                                 DailyQuestionCard(
                                     post = mapped,
                                     onSelectOption = { idx ->
                                         cloudPostAnswers[cq.id] = idx
+                                        vm.saveCloudPostAnswer("cloud_post_${cq.id}", idx)
                                         vm.recordQuestionAnswerXp(
                                             key = "cloud_post_${cq.id}",
                                             selectedIndex = idx,

@@ -52,10 +52,9 @@ class CloudSyncViewModel(
     private val liveAdminUsers: StateFlow<List<CloudUserProfile>> =
         if (isCloudAdmin) {
             repo.observeAllUserProfilesForAdmin(
+                onSuccess = { _adminUsersError.value = null },
                 onError = { e -> _adminUsersError.value = friendlyCloudErrorAr(e) }
-            ).onEach {
-                _adminUsersError.value = null
-            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+            ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
         } else {
             MutableStateFlow(emptyList())
         }
@@ -83,6 +82,7 @@ class CloudSyncViewModel(
                 _adminUsersError.value = friendlyCloudErrorAr(e)
             }
         }
+        reloadAdminQuizAttempts()
     }
 
     private val _appConfigsOverride = MutableStateFlow<List<CloudAppConfig>?>(null)
@@ -160,11 +160,69 @@ class CloudSyncViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val dailyProgramPosts: StateFlow<List<CloudDailyProgramPost>> = repo.observeDailyProgramPosts()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val globalQuizzes: StateFlow<List<com.example.data.cloud.CloudGlobalQuizItem>> = dailyProgramPosts
         .map { com.example.data.cloud.CloudQuizCodec.extractGlobalQuizzes(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val globalAdhkar: StateFlow<List<com.example.data.cloud.CloudGlobalDhikrItem>> = dailyProgramPosts
+        .map { com.example.data.cloud.CloudQuizCodec.extractGlobalAdhkar(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _myQuizAttemptsLoaded = MutableStateFlow(false)
+    val myQuizAttemptsLoaded: StateFlow<Boolean> = _myQuizAttemptsLoaded.asStateFlow()
+
+    val myQuizAttempts: StateFlow<List<CloudQuizAttempt>> = repo.observeMyQuizAttempts(
+        uid = uid,
+        onLoaded = { _myQuizAttemptsLoaded.value = true }
+    ).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _adminQuizAttemptsError = MutableStateFlow<String?>(null)
+    val adminQuizAttemptsError: StateFlow<String?> = _adminQuizAttemptsError.asStateFlow()
+
+    private val _adminQuizAttemptsLoading = MutableStateFlow(false)
+    val adminQuizAttemptsLoading: StateFlow<Boolean> = _adminQuizAttemptsLoading.asStateFlow()
+
+    private val _adminQuizAttemptsOverride = MutableStateFlow<List<CloudQuizAttempt>?>(null)
+
+    private val liveAdminQuizAttempts: StateFlow<List<CloudQuizAttempt>> =
+        if (isCloudAdmin) {
+            repo.observeAllQuizAttemptsForAdmin(
+                onSuccess = { _adminQuizAttemptsError.value = null },
+                onError = { e -> _adminQuizAttemptsError.value = friendlyCloudErrorAr(e) }
+            ).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        } else {
+            MutableStateFlow(emptyList())
+        }
+
+    val adminQuizAttempts: StateFlow<List<CloudQuizAttempt>> =
+        combine(liveAdminQuizAttempts, _adminQuizAttemptsOverride) { live, manual ->
+            when {
+                manual != null && manual.size >= live.size -> manual
+                live.isNotEmpty() -> live
+                else -> manual ?: emptyList()
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun reloadAdminQuizAttempts() {
+        if (!isCloudAdmin) {
+            _adminQuizAttemptsError.value =
+                "لعرض سجل مسابقات جميع المستخدمين، يجب تسجيل الدخول بحساب المطور (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL})."
+            return
+        }
+        viewModelScope.launch {
+            _adminQuizAttemptsLoading.value = true
+            _adminQuizAttemptsError.value = null
+            val res = repo.fetchAllQuizAttemptsForAdmin()
+            _adminQuizAttemptsLoading.value = false
+            res.onSuccess { list ->
+                _adminQuizAttemptsOverride.value = list
+            }.onFailure { e ->
+                _adminQuizAttemptsError.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
 
     val announcements: StateFlow<List<CloudAnnouncement>> = repo.observeAnnouncements()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -678,11 +736,24 @@ class CloudSyncViewModel(
         seconds: Int,
         questions: List<com.example.data.local.QuizQuestionEntity>
     ) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المطور لنشر المسابقة عالمياً"
+            return
+        }
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) {
+            _feedbackMessage.value = "اكتب عنوان المسابقة أولاً"
+            return
+        }
+        if (questions.isEmpty()) {
+            _feedbackMessage.value = "أضف سؤالاً واحداً على الأقل قبل النشر"
+            return
+        }
         viewModelScope.launch {
             val quizRes = repo.saveDailyProgramPostWithId(
                 CloudDailyProgramPost(
                     sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ,
-                    title = title.trim(),
+                    title = cleanTitle,
                     body = "",
                     subtitle = com.example.data.cloud.CloudQuizCodec.encodeQuizMeta(category, rewardXp, seconds),
                     optionsJson = "",
@@ -693,23 +764,46 @@ class CloudSyncViewModel(
                 updatedBy = uid
             )
             quizRes.onSuccess { quizDocId ->
+                var savedCount = 0
+                var failedCount = 0
+                var lastErr: Throwable? = null
                 questions.forEachIndexed { idx, q ->
-                    val opts = listOf(q.optionA, q.optionB, q.optionC, q.optionD).filter { it.isNotBlank() }
-                    repo.saveDailyProgramPost(
+                    val (cleanOpts, mappedCorrect) = com.example.data.cloud.CloudQuizCodec.remapOptionsAndCorrectIndex(
+                        listOf(q.optionA, q.optionB, q.optionC, q.optionD),
+                        q.correctIndex
+                    )
+                    if (cleanOpts.size < 2) {
+                        failedCount++
+                        return@forEachIndexed
+                    }
+                    val qRes = repo.saveDailyProgramPost(
                         CloudDailyProgramPost(
                             sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
-                            title = q.questionText.take(200),
-                            body = q.questionText,
+                            title = q.questionText.trim().take(200),
+                            body = q.questionText.trim(),
                             subtitle = quizDocId,
-                            optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(opts),
-                            correctOptionIndex = q.correctIndex,
-                            answerText = q.explanation.take(1000),
+                            optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(cleanOpts),
+                            correctOptionIndex = mappedCorrect,
+                            answerText = q.explanation.trim().take(1000),
                             sortOrder = idx + 1
                         ),
                         updatedBy = uid
                     )
+                    if (qRes.isSuccess) {
+                        savedCount++
+                    } else {
+                        failedCount++
+                        lastErr = qRes.exceptionOrNull()
+                    }
                 }
-                _feedbackMessage.value = "تم نشر المسابقة لكل الحسابات في العالم فوراً (${questions.size} سؤال) ✓"
+                _feedbackMessage.value = when {
+                    savedCount == 0 -> lastErr?.let { friendlyCloudErrorAr(it) }
+                        ?: "فشل رفع أسئلة المسابقة — تأكد من الاتصال وحاول مرة أخرى"
+                    failedCount > 0 ->
+                        "تم نشر المسابقة ($savedCount سؤال) لكن تعذّر رفع $failedCount سؤال — أضفهم من زر الأسئلة"
+                    else ->
+                        "تم نشر المسابقة لكل الحسابات في العالم فوراً ($savedCount سؤال) ✓"
+                }
             }.onFailure { e ->
                 _feedbackMessage.value = friendlyCloudErrorAr(e)
             }
@@ -723,8 +817,19 @@ class CloudSyncViewModel(
         correctIndex: Int,
         explanation: String
     ) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المطور لتعديل المسابقات العالمية"
+            return
+        }
         viewModelScope.launch {
-            val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+            val (cleanOpts, mappedCorrect) = com.example.data.cloud.CloudQuizCodec.remapOptionsAndCorrectIndex(
+                options,
+                correctIndex
+            )
+            if (cleanOpts.size < 2) {
+                _feedbackMessage.value = "يجب إدخال خيارين على الأقل"
+                return@launch
+            }
             val res = repo.saveDailyProgramPost(
                 CloudDailyProgramPost(
                     sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_QUIZ_Q,
@@ -732,7 +837,7 @@ class CloudSyncViewModel(
                     body = questionText.trim(),
                     subtitle = quizCloudId,
                     optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(cleanOpts),
-                    correctOptionIndex = correctIndex.coerceIn(0, (cleanOpts.size - 1).coerceAtLeast(0)),
+                    correctOptionIndex = mappedCorrect,
                     answerText = explanation.trim().take(1000),
                     sortOrder = dailyProgramPosts.value.size + 1
                 ),
@@ -816,9 +921,20 @@ class CloudSyncViewModel(
         explanation: String
     ) {
         if (questionCloudId.isBlank()) return
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المطور لتعديل المسابقات العالمية"
+            return
+        }
         viewModelScope.launch {
             val existingSort = dailyProgramPosts.value.firstOrNull { it.id == questionCloudId }?.sortOrder ?: 1
-            val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+            val (cleanOpts, mappedCorrect) = com.example.data.cloud.CloudQuizCodec.remapOptionsAndCorrectIndex(
+                options,
+                correctIndex
+            )
+            if (cleanOpts.size < 2) {
+                _feedbackMessage.value = "يجب إدخال خيارين على الأقل"
+                return@launch
+            }
             val res = repo.saveDailyProgramPostWithId(
                 CloudDailyProgramPost(
                     id = questionCloudId,
@@ -827,7 +943,7 @@ class CloudSyncViewModel(
                     body = questionText.trim(),
                     subtitle = quizCloudId,
                     optionsJson = com.example.data.cloud.CloudQuizCodec.encodeOptionsJson(cleanOpts),
-                    correctOptionIndex = correctIndex.coerceIn(0, (cleanOpts.size - 1).coerceAtLeast(0)),
+                    correctOptionIndex = mappedCorrect,
                     answerText = explanation.trim().take(1000),
                     sortOrder = existingSort
                 ),
@@ -854,6 +970,75 @@ class CloudSyncViewModel(
         viewModelScope.launch {
             val res = repo.deleteDailyProgramPost(questionCloudId)
             _feedbackMessage.value = if (res.isSuccess) "تم حذف السؤال لكل الحسابات ✓" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminAddGlobalDhikr(
+        categoryKey: String,
+        categoryLabel: String,
+        text: String,
+        reference: String,
+        targetCount: Int,
+        benefit: String = ""
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        viewModelScope.launch {
+            val res = repo.saveDailyProgramPost(
+                CloudDailyProgramPost(
+                    sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_DHIKR,
+                    title = benefit.trim().ifBlank { cleanText.take(80) },
+                    body = cleanText,
+                    subtitle = com.example.data.cloud.CloudQuizCodec.encodeDhikrMeta(categoryKey, categoryLabel, targetCount),
+                    optionsJson = "",
+                    correctOptionIndex = -1,
+                    answerText = reference.trim(),
+                    sortOrder = dailyProgramPosts.value.size + 1
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم نشر الذكر لكل المستخدمين فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminUpdateGlobalDhikr(
+        dhikrCloudId: String,
+        categoryKey: String,
+        categoryLabel: String,
+        text: String,
+        reference: String,
+        targetCount: Int,
+        benefit: String = ""
+    ) {
+        if (dhikrCloudId.isBlank() || text.isBlank()) return
+        viewModelScope.launch {
+            val existingSort = dailyProgramPosts.value.firstOrNull { it.id == dhikrCloudId }?.sortOrder ?: 1
+            val res = repo.saveDailyProgramPostWithId(
+                CloudDailyProgramPost(
+                    id = dhikrCloudId,
+                    sectionKey = com.example.data.cloud.CloudQuizCodec.SECTION_GLOBAL_DHIKR,
+                    title = benefit.trim().ifBlank { text.trim().take(80) },
+                    body = text.trim(),
+                    subtitle = com.example.data.cloud.CloudQuizCodec.encodeDhikrMeta(categoryKey, categoryLabel, targetCount),
+                    optionsJson = "",
+                    correctOptionIndex = -1,
+                    answerText = reference.trim(),
+                    sortOrder = existingSort
+                ),
+                updatedBy = uid
+            )
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم تعديل الذكر لكل المستخدمين فوراً ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminDeleteGlobalDhikr(dhikrCloudId: String) {
+        viewModelScope.launch {
+            val res = repo.deleteDailyProgramPost(dhikrCloudId)
+            _feedbackMessage.value = if (res.isSuccess) "تم حذف الذكر لكل المستخدمين ✓" else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }
 
@@ -968,7 +1153,7 @@ class CloudSyncViewModel(
             return
         }
         if (!isFajrWindowOpen) {
-            _feedbackMessage.value = "ميزة «أنت صاحي / صحّيه» متاحة وقت صلاة الفجر فقط وتُفتح تلقائياً عند أذان الفجر"
+            _feedbackMessage.value = "ميزة «أنت صاحي / صحّيه» تُفتح تلقائياً قبل أذان الفجر بنص ساعة"
             return
         }
         if (isMemberAwakeToday(receiverUid)) {
@@ -997,7 +1182,7 @@ class CloudSyncViewModel(
         isFajrWindowOpen: Boolean = true
     ) {
         if (!isFajrWindowOpen) {
-            _feedbackMessage.value = "ميزة «أنت صاحي؟» متاحة وقت صلاة الفجر فقط وتُفتح تلقائياً عند أذان الفجر"
+            _feedbackMessage.value = "ميزة «أنت صاحي؟» تُفتح تلقائياً قبل أذان الفجر بنص ساعة"
             return
         }
         val receiverLabel = receiver.publicDisplayLabel()
@@ -1036,6 +1221,44 @@ class CloudSyncViewModel(
                 _feedbackMessage.value = label
             }.onFailure { e ->
                 _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
+
+    fun submitCloudQuizAttempt(
+        quizKey: String,
+        quizTitle: String,
+        categoryLabel: String,
+        score: Int,
+        total: Int,
+        earnedXp: Int,
+        isGlobalQuiz: Boolean,
+        showFailureToast: Boolean = true
+    ) {
+        val display = userProfile.value?.displayName?.takeIf { it.isNotBlank() }
+            ?: userDisplayFallback.takeIf { it.isNotBlank() }
+            ?: myPublicLabel()
+        viewModelScope.launch {
+            val res = repo.submitQuizAttempt(
+                userId = uid,
+                userDisplayName = display,
+                quizKey = quizKey,
+                quizTitle = quizTitle,
+                categoryLabel = categoryLabel,
+                score = score,
+                total = total,
+                earnedXp = earnedXp,
+                isGlobalQuiz = isGlobalQuiz
+            )
+            res.onSuccess { created ->
+                if (created && isCloudAdmin) {
+                    reloadAdminQuizAttempts()
+                }
+            }.onFailure { e ->
+                android.util.Log.w("CloudSyncVM", "submitCloudQuizAttempt failed", e)
+                if (showFailureToast) {
+                    _feedbackMessage.value = "تعذر مزامنة نتيجة المسابقة: ${friendlyCloudErrorAr(e)}"
+                }
             }
         }
     }

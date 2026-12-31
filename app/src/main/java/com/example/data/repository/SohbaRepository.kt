@@ -48,6 +48,10 @@ class SohbaRepository(
         dao.clearAllPrayerLogs()
     }
 
+    suspend fun clearAllQuizAttempts() {
+        dao.clearAllQuizAttempts()
+    }
+
     suspend fun restoreTodayPrayedKeys(prayedKeys: List<String>) {
         val today = todayKey()
         prayedKeys.forEach { key ->

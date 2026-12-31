@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,9 +114,20 @@ fun AdhkarScreen(
     cloudVm: CloudSyncViewModel? = null
 ) {
     val adhkar by vm.adhkar.collectAsState()
+    val cloudGlobalAdhkar by (cloudVm?.globalAdhkar?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val formulas by vm.tasbihFormulas.collectAsState()
     val prefs by vm.prefs.collectAsState()
     val requestedMode by vm.requestedAdhkarMode.collectAsState()
+    val todayDateKey by vm.todayDateKey.collectAsState()
+    var cloudDhikrTick by remember { mutableIntStateOf(0) }
+
+    val mergedAdhkar = remember(adhkar, cloudGlobalAdhkar, cloudDhikrTick, prefs.activeUid, todayDateKey) {
+        val cloudEntities = cloudGlobalAdhkar.map { item ->
+            val current = vm.getCloudDhikrCountToday(item.entity.id)
+            item.entity.copy(currentCount = current.coerceAtMost(item.entity.targetCount))
+        }
+        cloudEntities + adhkar
+    }
 
     var mode by remember { mutableIntStateOf(0) } // 0 = DailyProgram, 1 = Adhkar, 2 = Tasbih
     var openedCategory by remember { mutableStateOf<String?>(null) }
@@ -177,14 +189,26 @@ fun AdhkarScreen(
                 cloudVm = cloudVm
             )
             1 -> AdhkarListSection(
-                allAdhkar = adhkar,
+                allAdhkar = mergedAdhkar,
                 openedCategoryKey = openedCategory,
                 onOpenCategory = { openedCategory = it },
                 onBackToCategories = { openedCategory = null },
-                onTapDhikr = { vm.incrementDhikr(it) },
+                onTapDhikr = { item ->
+                    if (item.id < 0) {
+                        vm.recordCloudDhikrTap(item.id, item.targetCount)
+                        cloudDhikrTick++
+                    } else {
+                        vm.incrementDhikr(item)
+                    }
+                },
                 onSpeak = { vm.speakDhikr(it) },
                 onResetCategory = { info ->
                     info.matchKeys.forEach { vm.resetAdhkarCategory(it) }
+                    val cloudIds = cloudGlobalAdhkar
+                        .filter { it.entity.categoryKey in info.matchKeys }
+                        .map { it.entity.id }
+                    vm.resetCloudDhikrCategoryToday(cloudIds)
+                    cloudDhikrTick++
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -563,10 +587,18 @@ private fun TasbihSection(
     DisposableEffect(feedback) {
         onDispose { feedback.release() }
     }
-    var selectedFormulaId by remember(formulas) { mutableIntStateOf(formulas.firstOrNull()?.id ?: 0) }
-    val activeFormula = formulas.firstOrNull { it.id == selectedFormulaId } ?: formulas.firstOrNull()
-    var sessionCount by remember(selectedFormulaId) { mutableIntStateOf(0) }
-    var target by remember(selectedFormulaId) { mutableIntStateOf(activeFormula?.defaultTarget ?: 33) }
+    // Keep selected formula ID stable across Room count updates (fixes reverting to first dhikr on tap)
+    var selectedFormulaId by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(formulas) {
+        if (formulas.isNotEmpty() && formulas.none { it.id == selectedFormulaId }) {
+            selectedFormulaId = formulas.first().id
+        }
+    }
+    val activeFormula = remember(formulas, selectedFormulaId) {
+        formulas.firstOrNull { it.id == selectedFormulaId } ?: formulas.firstOrNull()
+    }
+    var sessionCount by rememberSaveable(selectedFormulaId) { mutableIntStateOf(0) }
+    var target by rememberSaveable(selectedFormulaId) { mutableIntStateOf(activeFormula?.defaultTarget ?: 33) }
     var pulse by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
 
@@ -639,20 +671,17 @@ private fun TasbihSection(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(33, 100, 1000).forEach { t ->
-                        FilterChip(
-                            selected = target == t,
-                            onClick = { target = t },
-                            label = { Text("$t") },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
+                listOf(33, 100, 1000).forEach { t ->
+                    FilterChip(
+                        selected = target == t,
+                        onClick = { target = t },
+                        label = { Text("هدف: $t") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
                 }
-                PillTag(text = "الإجمالي: $lifetimeCount", icon = Icons.Rounded.AutoAwesome)
             }
         }
 

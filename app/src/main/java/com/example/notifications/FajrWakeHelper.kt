@@ -35,6 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *    no further alarms ring today and their request is marked "خلاص صحي ✓").
  */
 object FajrWakeHelper {
+    const val PRE_FAJR_WINDOW_MINUTES = 30
+
     private const val PREFS_NAME = "sohba_notified_alerts"
     private const val KEY_FAJR_MIN = "cached_fajr_min"
     private const val KEY_SUNRISE_MIN = "cached_sunrise_min"
@@ -45,9 +47,23 @@ object FajrWakeHelper {
         return c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)
     }
 
+    /**
+     * Midnight-safe circular minute range check: returns true if [nowMin] is inside
+     * [startMin, endMin) modulo 1440 minutes (e.g., 23:45 .. 01:30).
+     */
+    fun isMinuteInWindow(nowMin: Int, startMin: Int, endMin: Int): Boolean {
+        val n = ((nowMin % 1440) + 1440) % 1440
+        val s = ((startMin % 1440) + 1440) % 1440
+        val e = ((endMin % 1440) + 1440) % 1440
+        return if (s <= e) n in s until e else (n >= s || n < e)
+    }
+
+    fun windowOpenMinute(fajrMin: Int): Int =
+        ((fajrMin - PRE_FAJR_WINDOW_MINUTES) % 1440 + 1440) % 1440
+
     fun cacheFajrWindow(context: Context, schedule: PrayerSchedule) {
         val fajrMin = schedule.timesMinutes[PrayerType.FAJR] ?: return
-        val sunriseMin = schedule.timesMinutes[PrayerType.SUNRISE] ?: (fajrMin + 90)
+        val sunriseMin = schedule.timesMinutes[PrayerType.SUNRISE] ?: ((fajrMin + 90) % 1440)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_FAJR_MIN, fajrMin)
             .putInt(KEY_SUNRISE_MIN, sunriseMin)
@@ -57,13 +73,14 @@ object FajrWakeHelper {
 
     fun isFajrWakeWindowActive(schedule: PrayerSchedule, nowMin: Int = currentMinutesOfDay()): Boolean {
         val fajrMin = schedule.timesMinutes[PrayerType.FAJR] ?: return false
-        val sunriseMin = schedule.timesMinutes[PrayerType.SUNRISE] ?: (fajrMin + 90)
-        return nowMin in fajrMin until sunriseMin
+        val sunriseMin = schedule.timesMinutes[PrayerType.SUNRISE] ?: ((fajrMin + 90) % 1440)
+        return isMinuteInWindow(nowMin, windowOpenMinute(fajrMin), sunriseMin)
     }
 
     /**
-     * Checks whether the phone is currently inside the Fajr window (Fajr Adhan -> Sunrise),
-     * even inside a background Service when MainActivity is closed.
+     * Checks whether the phone is currently inside the Fajr window
+     * (30 minutes BEFORE Fajr Adhan -> Sunrise), even inside a background Service
+     * when MainActivity is closed.
      */
     fun isFajrWakeWindowActiveNow(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -73,7 +90,7 @@ object FajrWakeHelper {
             val fajrMin = prefs.getInt(KEY_FAJR_MIN, -1)
             val sunriseMin = prefs.getInt(KEY_SUNRISE_MIN, -1)
             if (fajrMin in 0..1439 && sunriseMin in 0..1439) {
-                return nowMin in fajrMin until sunriseMin
+                return isMinuteInWindow(nowMin, windowOpenMinute(fajrMin), sunriseMin)
             }
         }
         return runCatching {
@@ -101,31 +118,57 @@ object FajrWakeHelper {
 
     fun windowStatusLabel(schedule: PrayerSchedule, nowMin: Int = currentMinutesOfDay()): String {
         val fajrMin = schedule.timesMinutes[PrayerType.FAJR] ?: 300
-        val sunriseMin = schedule.timesMinutes[PrayerType.SUNRISE] ?: (fajrMin + 90)
+        val sunriseMin = schedule.timesMinutes[PrayerType.SUNRISE] ?: ((fajrMin + 90) % 1440)
+        val openMin = windowOpenMinute(fajrMin)
+        val openText = PrayerTimesCalculator.formatMinutes12h(openMin)
         val fajrText = PrayerTimesCalculator.formatMinutes12h(fajrMin)
         val sunriseText = PrayerTimesCalculator.formatMinutes12h(sunriseMin)
-        return if (nowMin in fajrMin until sunriseMin) {
-            "مفتوح الآن حتى الشروق ($sunriseText)"
+        return if (isMinuteInWindow(nowMin, openMin, sunriseMin)) {
+            "مفتوح الآن (من $openText قبل الفجر حتى الشروق $sunriseText)"
         } else {
-            "مغلق الآن — يُفتح تلقائياً عند أذان الفجر ($fajrText)"
+            "مغلق الآن — يُفتح قبل الفجر بنص ساعة ($openText • الأذان $fajrText)"
         }
     }
 
+    private fun currentUidOrLocal(): String =
+        runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty().ifBlank { "local" }
+
     private fun awakeKey(dateKey: String) = "awake_done_$dateKey"
+    private fun awakeKeyForUid(uid: String, dateKey: String) =
+        "awake_done_${uid.ifBlank { "local" }}_$dateKey"
 
     fun isAwakeToday(context: Context, dateKey: String = CloudConstants.todayDateKey()): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(awakeKey(dateKey), false)
+        isAwakeTodayForUid(context, currentUidOrLocal(), dateKey)
+
+    fun isAwakeTodayForUid(
+        context: Context,
+        uid: String,
+        dateKey: String = CloudConstants.todayDateKey()
+    ): Boolean {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val safeUid = uid.ifBlank { "local" }
+        return sp.getBoolean(awakeKeyForUid(safeUid, dateKey), false) ||
+            (safeUid == "local" && sp.getBoolean(awakeKey(dateKey), false))
+    }
 
     fun markAwakeToday(context: Context, dateKey: String = CloudConstants.todayDateKey()) {
+        markAwakeTodayForUid(context, currentUidOrLocal(), dateKey)
+    }
+
+    fun markAwakeTodayForUid(
+        context: Context,
+        uid: String,
+        dateKey: String = CloudConstants.todayDateKey()
+    ) {
+        val safeUid = uid.ifBlank { "local" }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putBoolean(awakeKey(dateKey), true)
+            .putBoolean(awakeKeyForUid(safeUid, dateKey), true)
             .apply()
     }
 
     /**
-     * Locks user as awake for today locally AND syncs both wakeup_pings and fajr_wakeup
-     * in Firestore so nobody can ring them again today and their card shows "خلاص صحي ✓".
+     * Locks user as awake for today locally (per account UID) AND syncs both wakeup_pings
+     * and fajr_wakeup in Firestore so nobody can ring them again today and their card shows "خلاص صحي ✓".
      */
     fun markAwakeAndSyncCloud(
         context: Context,
@@ -133,7 +176,8 @@ object FajrWakeHelper {
         replyStatus: String = "awake"
     ) {
         val today = CloudConstants.todayDateKey()
-        markAwakeToday(context, today)
+        val activeUid = currentUidOrLocal()
+        markAwakeTodayForUid(context, activeUid, today)
         val appCtx = context.applicationContext
         val safeStatus = if (replyStatus == "prayed") "prayed" else "awake"
         CoroutineScope(Dispatchers.IO).launch {
