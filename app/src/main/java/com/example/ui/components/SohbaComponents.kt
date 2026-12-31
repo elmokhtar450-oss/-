@@ -65,6 +65,33 @@ fun SohbaDrawableImage(
     )
 }
 
+fun prayerImageRes(prayer: com.example.data.model.PrayerType): Int = when (prayer) {
+    com.example.data.model.PrayerType.FAJR -> R.drawable.img_prayer_hero
+    com.example.data.model.PrayerType.SUNRISE -> R.drawable.img_adhkar_morning
+    com.example.data.model.PrayerType.DHUHR -> R.drawable.img_prayer_daylight
+    com.example.data.model.PrayerType.ASR -> R.drawable.img_adhkar_evening
+    com.example.data.model.PrayerType.MAGHRIB -> R.drawable.img_missed_prayers_banner
+    com.example.data.model.PrayerType.ISHA -> R.drawable.img_prayer_night
+}
+
+fun prayerAccentColor(prayer: com.example.data.model.PrayerType): Color = when (prayer) {
+    com.example.data.model.PrayerType.FAJR -> Color(0xFF0A4A3E)
+    com.example.data.model.PrayerType.SUNRISE -> Color(0xFF8C5E1A)
+    com.example.data.model.PrayerType.DHUHR -> Color(0xFF0C5F5B)
+    com.example.data.model.PrayerType.ASR -> Color(0xFF7B4F1B)
+    com.example.data.model.PrayerType.MAGHRIB -> Color(0xFF5D2D1E)
+    com.example.data.model.PrayerType.ISHA -> Color(0xFF1A2546)
+}
+
+fun prayerMoodSubtitleAr(prayer: com.example.data.model.PrayerType): String = when (prayer) {
+    com.example.data.model.PrayerType.FAJR -> "نور الصباح وبداية البركة"
+    com.example.data.model.PrayerType.SUNRISE -> "وقت الضحى والإشراق"
+    com.example.data.model.PrayerType.DHUHR -> "استراحة القلب في منتصف اليوم"
+    com.example.data.model.PrayerType.ASR -> "الصلاة الوسطى • حافظوا عليها"
+    com.example.data.model.PrayerType.MAGHRIB -> "طمأنينة الغروب وإجابة الدعاء"
+    com.example.data.model.PrayerType.ISHA -> "سكينة الليل وختام اليوم"
+}
+
 @Composable
 fun SectionHeader(
     title: String,

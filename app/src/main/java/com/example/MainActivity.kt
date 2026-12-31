@@ -14,8 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -66,7 +71,14 @@ import com.example.ui.SohbaViewModel
 import com.example.ui.SubScreen
 import com.example.ui.components.GlobalRefreshContainer
 import com.example.ui.components.GlobalRefreshIconButton
+import com.example.ui.components.PillTag
+import com.example.ui.components.SohbaDrawableImage
+import com.example.ui.components.prayerAccentColor
+import com.example.ui.components.prayerImageRes
+import com.example.ui.components.prayerMoodSubtitleAr
 import com.example.ui.screens.*
+import com.example.ui.theme.ArefRuqaaFontFamily
+import com.example.ui.theme.MissedAmber
 import com.example.ui.theme.MosqueEmerald
 import com.example.ui.theme.SohbaTheme
 import com.example.util.AudioHelper
@@ -631,42 +643,79 @@ private fun BannedAccountScreen(
     onRefreshStatus: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                    )
+                )
+            )
+            .safeDrawingPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
+        Surface(
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 4.dp,
+            shadowElevation = 10.dp,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
         ) {
-            Card(
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                ),
-                modifier = Modifier.fillMaxWidth().widthIn(max = 460.dp)
-            ) {
+            Column {
+                Box(modifier = Modifier.fillMaxWidth().height(128.dp)) {
+                    SohbaDrawableImage(
+                        resId = R.drawable.img_prayer_night,
+                        contentDescription = "خلفية هادئة",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0x993E110E), Color(0xE62E0B09))
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.16f),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Block,
+                                    contentDescription = "حساب محظور",
+                                    tint = Color(0xFFFFB4A3),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "الحساب محظور",
+                            fontFamily = ArefRuqaaFontFamily,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Block,
-                        contentDescription = "حساب محظور",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Text(
-                        text = "الحساب محظور",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center
-                    )
                     Text(
                         text = "تم حظر حسابك من المطور عمر مختار لمخالفة شروط التطبيق",
                         style = MaterialTheme.typography.titleMedium,
@@ -681,7 +730,7 @@ private fun BannedAccountScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Button(
                         onClick = onRefreshStatus,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("banned_refresh_button")
@@ -711,99 +760,276 @@ private fun MissedPrayersLogDialog(
     onLogPrayer: (PrayerType, PrayerStatus) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                Icons.Rounded.TaskAlt,
-                contentDescription = null,
-                tint = MosqueEmerald,
-                modifier = Modifier.size(38.dp)
-            )
-        },
-        title = {
-            Text(
-                "تسجيل الصلوات التي أذّنت اليوم",
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "هذه الصلوات حان وقتها اليوم ولم تسجلها بعد — سجّلها الآن بضغطة واحدة:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                prayers.forEach { prayer ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 6.dp,
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .widthIn(max = 480.dp)
+                .heightIn(max = 680.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Full-bleed Dawn Mosque Archway Banner Header
+                Box(modifier = Modifier.fillMaxWidth().height(162.dp)) {
+                    SohbaDrawableImage(
+                        resId = R.drawable.img_missed_prayers_banner,
+                        contentDescription = "مشهد الفجر في ساحة المسجد",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0x6604241C),
+                                        Color(0xAA062E25),
+                                        Color(0xEE04221B)
+                                    )
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(18.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            PillTag(
+                                text = "متبقي ${prayers.size} ${if (prayers.size == 1) "صلاة" else "صلوات"} اليوم",
+                                icon = Icons.Rounded.Mosque,
+                                containerColor = Color(0xFFE7BE6A),
+                                contentColor = Color(0xFF2B1C00)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.2f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDismiss)
                             ) {
-                                Text(
-                                    "صلاة ${prayer.labelAr}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    "أذّنت ${timeLabelFor(prayer)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "إغلاق",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Button(
-                                    onClick = { onLogPrayer(prayer, PrayerStatus.ON_TIME) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("catchup_ontime_${prayer.key}")
-                                ) {
-                                    Text("صلّيتها ✓", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "صلوات أذّنت اليوم ولم تُسجّل",
+                                fontFamily = ArefRuqaaFontFamily,
+                                fontSize = 27.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "بضغطة واحدة سجّل صلاتك واجمع نقاط التزامك في الصحبة 🤍",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFF6E6C3)
+                            )
+                        }
+                    }
+                }
+
+                // Illustrated Prayer Cards List
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    prayers.forEach { prayer ->
+                        val accent = prayerAccentColor(prayer)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                // Dedicated prayer-time artwork strip
+                                Box(modifier = Modifier.fillMaxWidth().height(86.dp)) {
+                                    SohbaDrawableImage(
+                                        resId = prayerImageRes(prayer),
+                                        contentDescription = "مشهد صلاة ${prayer.labelAr}",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(
+                                                        accent.copy(alpha = 0.88f),
+                                                        accent.copy(alpha = 0.55f),
+                                                        accent.copy(alpha = 0.35f)
+                                                    )
+                                                )
+                                            )
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.White.copy(alpha = 0.22f),
+                                                modifier = Modifier.size(42.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = when (prayer) {
+                                                            PrayerType.FAJR -> Icons.Rounded.WbTwilight
+                                                            PrayerType.SUNRISE -> Icons.Rounded.WbSunny
+                                                            PrayerType.DHUHR -> Icons.Rounded.LightMode
+                                                            PrayerType.ASR -> Icons.Rounded.BrightnessMedium
+                                                            PrayerType.MAGHRIB -> Icons.Rounded.NightsStay
+                                                            PrayerType.ISHA -> Icons.Rounded.Bedtime
+                                                        },
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = "صلاة ${prayer.labelAr}",
+                                                    fontFamily = ArefRuqaaFontFamily,
+                                                    fontSize = 23.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                                Text(
+                                                    text = prayerMoodSubtitleAr(prayer),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White.copy(alpha = 0.9f),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        PillTag(
+                                            text = "أذّنت ${timeLabelFor(prayer)}",
+                                            icon = Icons.Rounded.Schedule,
+                                            containerColor = Color(0xE6FFFFFF),
+                                            contentColor = Color(0xFF142721)
+                                        )
+                                    }
                                 }
-                                FilledTonalButton(
-                                    onClick = { onLogPrayer(prayer, PrayerStatus.IN_MOSQUE) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("catchup_mosque_${prayer.key}")
+
+                                // Crisp 3-choice action bar
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("جماعة", fontWeight = FontWeight.Bold, maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = { onLogPrayer(prayer, PrayerStatus.MISSED) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("catchup_missed_${prayer.key}")
-                                ) {
-                                    Text("فاتتني", maxLines = 1)
+                                    Button(
+                                        onClick = { onLogPrayer(prayer, PrayerStatus.IN_MOSQUE) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MosqueEmerald,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1.05f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("catchup_mosque_${prayer.key}")
+                                    ) {
+                                        Icon(Icons.Rounded.Mosque, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("جماعة", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                                            Text("+٢٥", fontSize = 10.sp, color = Color(0xFFFCE6B5), maxLines = 1)
+                                        }
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onLogPrayer(prayer, PrayerStatus.ON_TIME) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("catchup_ontime_${prayer.key}")
+                                    ) {
+                                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("صلّيتها", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
+                                            Text("+١٥", fontSize = 10.sp, maxLines = 1)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onLogPrayer(prayer, PrayerStatus.MISSED) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(0.95f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("catchup_missed_${prayer.key}")
+                                    ) {
+                                        Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(15.dp), tint = MissedAmber)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("فاتتني", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, color = MissedAmber)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("catchup_later_btn")
-            ) {
-                Text("لاحقاً", fontWeight = FontWeight.Bold)
+
+                // Subtle Footer Action
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "يمكنك التعديل لاحقاً من شاشة الصلاة",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("catchup_later_btn")
+                    ) {
+                        Text("لاحقاً", fontWeight = FontWeight.ExtraBold)
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -812,71 +1038,135 @@ private fun NotificationGateDialog(
     onAllow: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    AlertDialog(
+    Dialog(
         onDismissRequest = { /* Mandatory — cannot dismiss without granting notifications */ },
         properties = DialogProperties(
             dismissOnBackPress = false,
-            dismissOnClickOutside = false
-        ),
-        icon = {
-            Icon(
-                Icons.Rounded.NotificationsActive,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp)
-            )
-        },
-        title = {
-            Text(
-                "تفعيل الإشعارات مطلوب للدخول",
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "يجب السماح بالإشعارات أولاً قبل استخدام تطبيق الصحبة الصالحة لضمان وصول:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                listOf(
-                    "• شاشة وصوت الأذان تلقائياً عند كل صلاة",
-                    "• الصلاة على النبي ﷺ والذكر كل ٣٠ دقيقة",
-                    "• أذكار الصباح بعد الفجر وأذكار بعد كل صلاة",
-                    "• نداء الفجر (مين صاحي؟) وتذكيرات الصحبة",
-                    "• تنبيهات الصيام والمسابقات اليومية"
-                ).forEach { line ->
-                    Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onAllow,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("allow_notifications_gate_button")
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("تفعيل الإشعارات الآن", fontWeight = FontWeight.Bold)
-                }
-                if (showOpenSettings) {
-                    OutlinedButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_notif_settings_button")
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            tonalElevation = 6.dp,
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 20.dp)
+                .widthIn(max = 460.dp)
+        ) {
+            Column {
+                Box(modifier = Modifier.fillMaxWidth().height(148.dp)) {
+                    SohbaDrawableImage(
+                        resId = R.drawable.img_prayer_night,
+                        contentDescription = "مسجد مضاء بالفوانيس ليلاً",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0x660B1D33), Color(0xCC062820), Color(0xEE04201A))
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFFE7BE6A).copy(alpha = 0.25f),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFCE6B5),
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "تفعيل الإشعارات مطلوب للدخول",
+                            fontFamily = ArefRuqaaFontFamily,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "اسمح بالإشعارات لتصلك كل التنبيهات في وقتها بدقة:",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(
+                        Icons.Rounded.Mosque to "شاشة وصوت الأذان تلقائياً عند كل صلاة",
+                        Icons.Rounded.AutoAwesome to "الصلاة على النبي ﷺ والذكر كل ٣٠ دقيقة",
+                        Icons.Rounded.MenuBook to "أذكار الصباح بعد الفجر وأذكار بعد كل صلاة",
+                        Icons.Rounded.AlarmOn to "نداء الفجر (مين صاحي؟) وتذكيرات الصحبة",
+                        Icons.Rounded.EmojiEvents to "تنبيهات الصيام والمسابقات اليومية"
+                    ).forEach { (icon, line) ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    line,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = onAllow,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("allow_notifications_gate_button")
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("فتح إعدادات الإشعارات")
+                        Text("تفعيل الإشعارات الآن", fontWeight = FontWeight.Bold)
+                    }
+                    if (showOpenSettings) {
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_notif_settings_button")
+                        ) {
+                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("فتح إعدادات الإشعارات")
+                        }
                     }
                 }
             }
         }
-    )
+    }
 }
 
 private data class NavDest(

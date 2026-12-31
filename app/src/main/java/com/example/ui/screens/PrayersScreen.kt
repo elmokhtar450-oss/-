@@ -45,6 +45,9 @@ import com.example.ui.components.AnimatedFeatureImageCard
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SohbaDrawableImage
+import com.example.ui.components.prayerAccentColor
+import com.example.ui.components.prayerImageRes
+import com.example.ui.components.prayerMoodSubtitleAr
 import com.example.ui.theme.*
 import com.example.util.PrayerTimesCalculator
 import java.util.Calendar
@@ -192,18 +195,28 @@ fun PrayersScreen(
                 elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(216.dp)) {
-                    SohbaDrawableImage(
-                        resId = R.drawable.img_prayer_hero,
-                        contentDescription = "مشهد الفجر فوق المآذن",
-                        modifier = Modifier.fillMaxSize()
-                    )
+                Box(modifier = Modifier.fillMaxWidth().height(222.dp)) {
+                    androidx.compose.animation.Crossfade(
+                        targetState = schedule.nextPrayer,
+                        label = "hero_prayer_bg"
+                    ) { nextP ->
+                        SohbaDrawableImage(
+                            resId = prayerImageRes(nextP),
+                            contentDescription = "مشهد صلاة ${nextP.labelAr}",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    val heroTint = prayerAccentColor(schedule.nextPrayer)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color(0xBB06362B), Color(0x88062E25), Color(0xDD04241C))
+                                    colors = listOf(
+                                        heroTint.copy(alpha = 0.72f),
+                                        heroTint.copy(alpha = 0.48f),
+                                        heroTint.copy(alpha = 0.88f)
+                                    )
                                 )
                             )
                     )
@@ -373,24 +386,46 @@ fun PrayersScreen(
                                     .testTag("prayer_row_${prayer.key}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = when (prayer) {
-                                        PrayerType.FAJR -> Icons.Rounded.WbTwilight
-                                        PrayerType.SUNRISE -> Icons.Rounded.WbSunny
-                                        PrayerType.DHUHR -> Icons.Rounded.LightMode
-                                        PrayerType.ASR -> Icons.Rounded.BrightnessMedium
-                                        PrayerType.MAGHRIB -> Icons.Rounded.NightsStay
-                                        PrayerType.ISHA -> Icons.Rounded.Bedtime
-                                    },
-                                    contentDescription = prayer.labelAr,
-                                    tint = when {
-                                        isNext -> MaterialTheme.colorScheme.primary
-                                        isLockedFuture -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(Modifier.width(14.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                ) {
+                                    SohbaDrawableImage(
+                                        resId = prayerImageRes(prayer),
+                                        contentDescription = prayer.labelAr,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                when {
+                                                    isNext -> prayerAccentColor(prayer).copy(alpha = 0.42f)
+                                                    isLockedFuture -> Color(0x88101815)
+                                                    else -> prayerAccentColor(prayer).copy(alpha = 0.28f)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isLockedFuture) {
+                                                Icons.Rounded.Lock
+                                            } else when (prayer) {
+                                                PrayerType.FAJR -> Icons.Rounded.WbTwilight
+                                                PrayerType.SUNRISE -> Icons.Rounded.WbSunny
+                                                PrayerType.DHUHR -> Icons.Rounded.LightMode
+                                                PrayerType.ASR -> Icons.Rounded.BrightnessMedium
+                                                PrayerType.MAGHRIB -> Icons.Rounded.NightsStay
+                                                PrayerType.ISHA -> Icons.Rounded.Bedtime
+                                            },
+                                            contentDescription = prayer.labelAr,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         prayer.labelAr,
@@ -672,34 +707,156 @@ fun PrayersScreen(
 
     selectedPrayerForStatus?.let { prayer ->
         val current = statusMap[prayer.key] ?: PrayerStatus.PENDING
-        AlertDialog(
+        val prayerMin = schedule.timesMinutes.getValue(prayer)
+        val timeText = PrayerTimesCalculator.formatMinutes12h(prayerMin)
+        val accent = prayerAccentColor(prayer)
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { selectedPrayerForStatus = null },
-            title = { Text("تسجيل صلاة ${prayer.labelAr}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(PrayerStatus.IN_MOSQUE, PrayerStatus.ON_TIME, PrayerStatus.MISSED).forEach { opt ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (current == opt) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                vm.logPrayer(prayer, opt)
-                                selectedPrayerForStatus = null
-                            }
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                tonalElevation = 6.dp,
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .widthIn(max = 440.dp)
+            ) {
+                Column {
+                    Box(modifier = Modifier.fillMaxWidth().height(136.dp)) {
+                        SohbaDrawableImage(
+                            resId = prayerImageRes(prayer),
+                            contentDescription = "مشهد صلاة ${prayer.labelAr}",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.9f))
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(18.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(opt.labelAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                Text(if (opt.points > 0) "+${opt.points} نقطة" else "٠ نقطة", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                PillTag(
+                                    text = "أذان $timeText",
+                                    icon = Icons.Rounded.Schedule,
+                                    containerColor = Color(0xFFE7BE6A),
+                                    contentColor = Color(0xFF2B1C00)
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.2f),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .clickable { selectedPrayerForStatus = null }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "إغلاق",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "تسجيل صلاة ${prayer.labelAr}",
+                                    fontFamily = ArefRuqaaFontFamily,
+                                    fontSize = 27.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = prayerMoodSubtitleAr(prayer),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.92f)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        listOf(
+                            Triple(PrayerStatus.IN_MOSQUE, Icons.Rounded.Mosque, MosqueEmerald),
+                            Triple(PrayerStatus.ON_TIME, Icons.Rounded.CheckCircle, OnTimeTeal),
+                            Triple(PrayerStatus.MISSED, Icons.Rounded.Cancel, MissedAmber)
+                        ).forEach { (opt, icon, tint) ->
+                            val selected = current == opt
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selected) tint.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                tonalElevation = if (selected) 2.dp else 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        vm.logPrayer(prayer, opt)
+                                        selectedPrayerForStatus = null
+                                    }
+                                    .testTag("log_status_${prayer.key}_${opt.key}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = tint.copy(alpha = 0.18f),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            opt.labelAr,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            when (opt) {
+                                                PrayerStatus.IN_MOSQUE -> "أعلى أجر ونقاط في الصحبة"
+                                                PrayerStatus.ON_TIME -> "بارك الله في محافظتك على الوقت"
+                                                PrayerStatus.MISSED -> "بادر بقضائها الآن ولا تؤخرها"
+                                                PrayerStatus.PENDING -> ""
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    PillTag(
+                                        text = if (opt.points > 0) "+${opt.points} ن" else "٠ ن",
+                                        containerColor = if (opt.points > 0) tint.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = if (opt.points > 0) tint else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { selectedPrayerForStatus = null }) { Text("إغلاق") } }
-        )
+            }
+        }
     }
 
     if (showMuadhinSheet) {
