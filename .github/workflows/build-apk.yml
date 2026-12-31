@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Release APK
 
 on:
   push:
@@ -40,37 +40,31 @@ jobs:
             echo "Warning: sdkmanager not found; relying on Gradle auto-download"
           fi
 
-      - name: Prepare debug.keystore
+      - name: Prepare Release Keystore
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore || true
-          elif [ -s debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore || true
-          fi
-          if [ ! -s debug.keystore ] || ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
-            echo "Generating fresh debug.keystore for CI build..."
-            rm -f debug.keystore
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
+          else
+            echo "Generating new release keystore..."
+            keytool -genkeypair -v -keystore my-upload-key.jks \
+              -storepass sohba123456 -alias upload -keypass sohba123456 \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            base64 -w 0 debug.keystore > debug.keystore.base64.generated
-            echo "KEYSTORE_CREATED=true" >> "$GITHUB_ENV"
+              -dname "CN=SohbaSaliha,O=Mero,C=EG"
+            base64 -w 0 my-upload-key.jks > release-keystore.base64.txt
+            echo "NEW_KEYSTORE=true" >> "$GITHUB_ENV"
           fi
-          mkdir -p ~/.android
-          cp -f debug.keystore ~/.android/debug.keystore
-          echo "=== ADD THESE TO FIREBASE (Project settings > Android app) ==="
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:"
+          echo "=== ADD THIS SHA-1 TO FIREBASE ==="
+          keytool -list -v -keystore my-upload-key.jks -storepass sohba123456 -alias upload | grep -E "SHA1:|SHA256:"
 
-      - name: Upload Generated Keystore Backup (first time only)
-        if: env.KEYSTORE_CREATED == 'true'
+      - name: Upload Release Keystore Backup
+        if: env.NEW_KEYSTORE == 'true'
         uses: actions/upload-artifact@v5
         with:
-          name: debug-keystore-backup
-          path: debug.keystore.base64.generated
-          retention-days: 1
+          name: release-keystore-backup
+          path: release-keystore.base64.txt
+          retention-days: 7
 
       - name: Restore google-services.json from Secret
         env:
@@ -91,12 +85,16 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace -Pandroid.builder.sdkDownload=true
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: sohba123456
+          KEY_PASSWORD: sohba123456
+        run: ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace -Pandroid.builder.sdkDownload=true
 
-      - name: Upload APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v5
         with:
-          name: SohbaSaliha-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SohbaSaliha-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
