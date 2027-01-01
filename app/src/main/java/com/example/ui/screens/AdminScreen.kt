@@ -80,6 +80,12 @@ fun AdminScreen(
     val cloudQuizAttemptsLoading by (cloudVm?.adminQuizAttemptsLoading?.collectAsState() ?: remember { mutableStateOf(false) })
     val cloudWakeups by (cloudVm?.fajrWakeups?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val cloudSentWakeupPings by (cloudVm?.sentWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudAdminAllWakeupPings by (cloudVm?.adminAllWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val allAdminWakeupPings = remember(cloudSentWakeupPings, cloudAdminAllWakeupPings) {
+        (cloudAdminAllWakeupPings + cloudSentWakeupPings)
+            .distinctBy { it.id.ifBlank { "${it.receiverUid}_${it.createdAt?.seconds}" } }
+            .sortedByDescending { it.createdAt?.seconds ?: 0L }
+    }
     val todayDateKey by vm.todayDateKey.collectAsState()
     val myAdminUid = cloudVm?.uid.orEmpty()
     val attemptsByUser = remember(cloudQuizAttempts) { cloudQuizAttempts.groupBy { it.userId } }
@@ -648,6 +654,26 @@ fun AdminScreen(
                             q.isEmpty() || triple.first.lowercase().contains(q) || triple.second.lowercase().contains(q)
                         }
                     }
+                    val awakeUidsToday = remember(cloudDir, allAdminWakeupPings, cloudWakeups, todayDateKey) {
+                        buildSet {
+                            cloudDir.forEach { if (it.hasPrayedToday("fajr", todayDateKey)) add(it.userId) }
+                            allAdminWakeupPings.forEach {
+                                if (it.dateKey == todayDateKey && it.status in listOf("awake", "prayed")) add(it.receiverUid)
+                            }
+                            cloudWakeups.forEach {
+                                if (it.dateKey == todayDateKey && (it.status == "prayed" || it.message.contains("خلاص صحي"))) {
+                                    add(it.userId)
+                                }
+                            }
+                        }
+                    }
+                    val waitingWakeRequests = remember(cloudWakeups, awakeUidsToday) {
+                        cloudWakeups.filter { entry ->
+                            entry.status == "waiting" &&
+                                !entry.message.contains("خلاص صحي") &&
+                                entry.userId !in awakeUidsToday
+                        }
+                    }
 
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (!isLiveCloudAdmin) {
@@ -686,14 +712,21 @@ fun AdminScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text("مركز إيقاظ الفجر (للمشرفين فقط)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                                        PillTag(
-                                            text = "${cloudWakeups.size} طلب",
-                                            containerColor = MosqueEmerald.copy(alpha = 0.14f),
-                                            contentColor = MosqueEmerald
-                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            PillTag(
+                                                text = "${waitingWakeRequests.size} منتظر",
+                                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.primary
+                                            )
+                                            PillTag(
+                                                text = "${awakeUidsToday.size} صحي ✓",
+                                                containerColor = MosqueEmerald.copy(alpha = 0.16f),
+                                                contentColor = MosqueEmerald
+                                            )
+                                        }
                                     }
                                     Text(
-                                        "المنبه الفوري يعمل على هاتف العضو في أي وقت بمجرد ضغط «أنت صاحي؟» أو «صحّيه الآن»، ويظهر معه شاشة الرد (صاحي / صلّيت / نايم).",
+                                        "بمجرد ما العضو يدوس «صاحي» أو «صلّيت» أو يوطّي الصوت، طلبه بيتمسح تلقائياً من قائمة الانتظار، وبيظهر هنا «خلاص صحي ✓» والتصحية بتتقفل له.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -720,14 +753,14 @@ fun AdminScreen(
                             }
                         }
 
-                        // Section 1: Cloud "مين عايز يصحى للفجر" requests
+                        // Section 1: Cloud "مين عايز يصحى للفجر" waiting requests (awake users are automatically removed!)
                         item(key = "cloud_wake_req_hdr") {
                             SectionHeader(
-                                title = "طلبات «مين عايز يصحى للفجر» (${cloudWakeups.size})",
-                                subtitle = "يظهر هنا كل عضو طلب إيقاظه — المشرف فقط يمكنه تشغيل المنبه"
+                                title = "طلبات «مين عايز يصحى للفجر» (${waitingWakeRequests.size})",
+                                subtitle = "يظهر فقط من لم يصحَ بعد — وأول ما يدوس «صحيت» طلبه يتمسح تلقائياً"
                             )
                         }
-                        if (cloudWakeups.isEmpty()) {
+                        if (waitingWakeRequests.isEmpty()) {
                             item(key = "cloud_wake_req_empty") {
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
@@ -735,7 +768,7 @@ fun AdminScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        "لا توجد طلبات إيقاظ مسجلة حالياً.",
+                                        "لا توجد طلبات انتظار حالياً — كل من صحى تم مسح طلبه وإغلاق التصحيّة له ✓",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(16.dp)
@@ -743,36 +776,24 @@ fun AdminScreen(
                                 }
                             }
                         } else {
-                            items(cloudWakeups, key = { "admin_cfw_${it.id}" }) { entry ->
-                                val alreadyAwake = entry.status == "prayed" ||
-                                    entry.message.contains("خلاص صحي") ||
-                                    cloudSentWakeupPings.any {
-                                        it.receiverUid == entry.userId && it.dateKey == todayDateKey &&
-                                            it.status in listOf("awake", "prayed")
-                                    }
+                            items(waitingWakeRequests, key = { "admin_cfw_${it.id}" }) { entry ->
                                 Card(
                                     shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (alreadyAwake) MosqueEmerald.copy(alpha = 0.08f)
-                                        else MaterialTheme.colorScheme.surfaceContainerLowest
-                                    ),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Icon(
-                                                if (alreadyAwake) Icons.Rounded.CheckCircle else Icons.Rounded.Alarm,
+                                                Icons.Rounded.Alarm,
                                                 contentDescription = null,
-                                                tint = if (alreadyAwake) MosqueEmerald else MaterialTheme.colorScheme.primary
+                                                tint = MaterialTheme.colorScheme.primary
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(entry.displayName.ifBlank { "عضو الصحبة" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                                 if (entry.governorate.isNotBlank()) {
                                                     Text(entry.governorate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
-                                            }
-                                            if (alreadyAwake) {
-                                                PillTag("صاحي ✓", containerColor = MosqueEmerald, contentColor = Color.White)
                                             }
                                             IconButton(onClick = { cloudVm?.deleteFajrWakeup(entry.id) }) {
                                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الطلب", tint = MaterialTheme.colorScheme.error)
@@ -799,7 +820,7 @@ fun AdminScreen(
                                             ) {
                                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(if (alreadyAwake) "إرسال منبه مرة أخرى 🔔" else "صحّيه الآن 🔔", fontWeight = FontWeight.Bold)
+                                                Text("صحّيه الآن 🔔", fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -842,13 +863,11 @@ fun AdminScreen(
                         } else {
                             items(adminMembers, key = { "admin_wm_${it.key}" }) { (targetUid, info) ->
                                 val (memberName, memberSub, prayedFajr) = info
-                                val pingAwake = cloudSentWakeupPings.any {
-                                    it.receiverUid == targetUid && it.dateKey == todayDateKey &&
-                                        it.status in listOf("awake", "prayed")
-                                }
+                                val isAwakeLocked = targetUid in awakeUidsToday
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    color = if (isAwakeLocked) MosqueEmerald.copy(alpha = 0.08f)
+                                    else MaterialTheme.colorScheme.surfaceContainerLowest,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -861,43 +880,57 @@ fun AdminScreen(
                                             if (memberSub.isNotBlank()) {
                                                 Text(memberSub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
-                                            if (prayedFajr || pingAwake) {
+                                            if (isAwakeLocked) {
                                                 Text(
-                                                    if (prayedFajr) "صلّى الفجر اليوم ✓" else "صاحي اليوم ✓",
+                                                    if (prayedFajr) "صلّى الفجر اليوم ✓ — التصحية مقفولة"
+                                                    else "خلاص صحي اليوم ✓ — التصحية مقفولة",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MosqueEmerald,
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.ExtraBold
                                                 )
                                             }
                                         }
-                                        Button(
-                                            onClick = {
-                                                cloudVm?.sendUrgentWakeupAlarm(
-                                                    receiverUid = targetUid,
-                                                    receiverName = memberName,
-                                                    customMessage = "أنت صاحي ولا لأ؟ يلا اصحى لصلاة الفجر ⏰"
-                                                )
-                                            },
-                                            enabled = isLiveCloudAdmin,
-                                            contentPadding = PaddingValues(horizontal = 12.dp),
-                                            modifier = Modifier.heightIn(min = 48.dp).testTag("admin_ping_member_$targetUid")
-                                        ) {
-                                            Icon(Icons.Rounded.WbTwilight, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("أنت صاحي؟", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        if (isAwakeLocked) {
+                                            OutlinedButton(
+                                                onClick = {},
+                                                enabled = false,
+                                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("admin_awake_locked_$targetUid")
+                                            ) {
+                                                Icon(Icons.Rounded.Lock, contentDescription = "التصحية مقفولة", tint = MosqueEmerald, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("خلاص صحي ✓", style = MaterialTheme.typography.labelMedium, color = MosqueEmerald, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = {
+                                                    cloudVm?.sendUrgentWakeupAlarm(
+                                                        receiverUid = targetUid,
+                                                        receiverName = memberName,
+                                                        customMessage = "أنت صاحي ولا لأ؟ يلا اصحى لصلاة الفجر ⏰"
+                                                    )
+                                                },
+                                                enabled = isLiveCloudAdmin,
+                                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("admin_ping_member_$targetUid")
+                                            ) {
+                                                Icon(Icons.Rounded.WbTwilight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("أنت صاحي؟", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Section 3: Sent Wake-Up Pings & Live Replies
-                        if (cloudSentWakeupPings.isNotEmpty()) {
+                        // Section 3: All Admin Sent Wake-Up Pings & Live Replies
+                        if (allAdminWakeupPings.isNotEmpty()) {
                             item(key = "admin_sent_wake_hdr") {
                                 Spacer(Modifier.height(6.dp))
-                                SectionHeader(title = "سجل نداءات «أنت صاحي» المرسلة (${cloudSentWakeupPings.size})")
+                                SectionHeader(title = "سجل نداءات «أنت صاحي» والردود (${allAdminWakeupPings.size})")
                             }
-                            items(cloudSentWakeupPings.take(20), key = { "admin_sw_${it.id}" }) { ping ->
+                            items(allAdminWakeupPings.take(25), key = { "admin_sw_${it.id}" }) { ping ->
                                 val (badgeLabel, badgeColor, icon) = when (ping.status) {
                                     "awake" -> Triple("صاحي ☀️", MaterialTheme.colorScheme.primary, Icons.Rounded.WbSunny)
                                     "prayed" -> Triple("صلّى ✓", MosqueEmerald, Icons.Rounded.CheckCircle)

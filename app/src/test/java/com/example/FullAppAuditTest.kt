@@ -511,5 +511,19 @@ class FullAppAuditTest {
                 !wakeBlock.contains("allow create: if isSignedIn()")
         )
     }
+
+    @Test
+    fun `firestore rules allow avatarIndex in users profile schema`() {
+        val rulesFile = java.io.File("firestore.rules").takeIf { it.exists() }
+            ?: java.io.File("../firestore.rules")
+        assertTrue("firestore.rules must exist", rulesFile.exists())
+        val content = rulesFile.readText()
+        val userSchema = content.substringAfter("function isValidUserProfile").substringBefore("function isValidSohbaMember")
+        assertTrue(
+            "isValidUserProfile must include avatarIndex so profile updates never fail with PERMISSION_DENIED",
+            userSchema.contains("'avatarIndex'")
+        )
+    }
 }
+
 

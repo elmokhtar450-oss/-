@@ -31,7 +31,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'userId', 'displayName', 'fullPhone', 'email', 'country', 'governorate',
           'useGps', 'xp', 'streakDays', 'activeAccount', 'profileCompleted', 'gender',
-          'createdAt', 'updatedAt'
+          'avatarIndex', 'createdAt', 'updatedAt'
         ])
         && data.userId == userId
         && isBoundedString(data.displayName, 1, 80)
@@ -45,6 +45,7 @@ service cloud.firestore {
         && data.activeAccount is bool
         && data.profileCompleted is bool
         && (!('gender' in data) || data.gender in ['male', 'female'])
+        && (!('avatarIndex' in data) || (data.avatarIndex is int && data.avatarIndex >= 0 && data.avatarIndex <= 20))
         && (!('createdAt' in data) || isValidTimestamp(data.createdAt))
         && (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
     }

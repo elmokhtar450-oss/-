@@ -247,31 +247,27 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }
         return try {
             val userRef = db.document("users/$uid")
-            val dirRef = db.document("sohba_directory/$uid")
-            val dirExists = runCatching { dirRef.get().await().exists() }.getOrDefault(true)
-            val batch = db.batch()
-            batch.set(
-                userRef,
+            userRef.update(
                 mapOf(
                     "displayName" to cleanName,
-                    "avatarIndex" to avatarIndex.coerceIn(0, 20),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                SetOptions.merge()
-            )
-            if (dirExists) {
-                batch.set(
-                    dirRef,
-                    mapOf(
-                        "userId" to uid,
-                        "displayName" to publicDirectoryName,
-                        "avatarIndex" to avatarIndex.coerceIn(0, 20),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    ),
-                    SetOptions.merge()
                 )
+            ).await()
+
+            // Best-effort update to public directory (respecting female privacy rule)
+            val dirRef = db.document("sohba_directory/$uid")
+            val dirSnap = runCatching { dirRef.get().await() }.getOrNull()
+            if (dirSnap?.exists() == true) {
+                runCatching {
+                    dirRef.update(
+                        mapOf(
+                            "displayName" to publicDirectoryName,
+                            "avatarIndex" to avatarIndex.coerceIn(0, 20),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1114,9 +1110,8 @@ class CloudRepository(private val db: FirebaseFirestore) {
     }
 
     /**
-     * Marks all waiting Fajr wake-up requests created by this user as "prayed" with
-     * message "خلاص صحي ✓" so everyone sees a green checkmark and cannot wake them again.
-     * Uses status "prayed" so existing deployed Firestore rules accept it directly.
+     * Deletes all Fajr wake-up requests created by this user once they confirm they are awake
+     * or have prayed Fajr today, so their request is immediately removed from "مين عايز يصحى".
      */
     suspend fun markMyFajrWakeupsAwake(uid: String, dateKey: String): Result<Unit> {
         val path = "fajr_wakeup"
@@ -1126,23 +1121,13 @@ class CloudRepository(private val db: FirebaseFirestore) {
                 .get()
                 .await()
             for (doc in qs.documents) {
-                val status = doc.getString("status").orEmpty()
-                val docDate = doc.getString("dateKey").orEmpty()
-                if (status == "waiting" && (docDate == dateKey || docDate.isBlank())) {
-                    doc.reference.update(
-                        mapOf(
-                            "status" to "prayed",
-                            "message" to "خلاص صحي ✓",
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
+                runCatching { doc.reference.delete().await() }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -1171,6 +1156,22 @@ class CloudRepository(private val db: FirebaseFirestore) {
         return db.collection(path)
             .whereEqualTo("senderUid", uid)
             .limit(80)
+            .snapshots()
+            .map { qs ->
+                qs.documents.mapNotNull { it.toObject(CloudWakeupPing::class.java, estimate) }
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                handleFirestoreError(e, OperationType.LIST, path)
+                emit(emptyList())
+            }
+    }
+
+    fun observeAllWakeupPingsForAdmin(): Flow<List<CloudWakeupPing>> {
+        val path = "wakeup_pings"
+        return db.collection(path)
+            .limit(200)
             .snapshots()
             .map { qs ->
                 qs.documents.mapNotNull { it.toObject(CloudWakeupPing::class.java, estimate) }

@@ -336,9 +336,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Fire NON-STOP full-screen wake alarm IMMEDIATELY for fresh admin wakeup pings!
+                            // Fire NON-STOP full-screen wake alarm IMMEDIATELY for fresh admin wakeup pings — unless already awake today!
                             LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
+                                if (FajrWakeHelper.isAwakeTodayForUid(context, uid)) return@LaunchedEffect
                                 val cutoffMs = System.currentTimeMillis() - 120L * 60_000L
                                 pendingWakeupPings.forEach { ping ->
                                     val key = "wake_${ping.id}"

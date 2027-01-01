@@ -253,6 +253,14 @@ class CloudSyncViewModel(
     val sentWakeupPings: StateFlow<List<CloudWakeupPing>> = repo.observeSentWakeupPings(uid)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val adminAllWakeupPings: StateFlow<List<CloudWakeupPing>> =
+        if (isCloudAdmin) {
+            repo.observeAllWakeupPingsForAdmin()
+                .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        } else {
+            MutableStateFlow(emptyList())
+        }
+
     val pendingWakeupPings: StateFlow<List<CloudWakeupPing>> = incomingWakeupPings
         .map { list -> list.filter { it.status == "pending" } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -390,11 +398,11 @@ class CloudSyncViewModel(
     ) {
         val cleanName = displayName.trim()
         if (cleanName.isEmpty()) return
-        val existing = userProfile.value
-        val gender = existing?.gender ?: "male"
-        val fullPhone = existing?.fullPhone.orEmpty()
         lastProfileSyncAttemptMs = System.currentTimeMillis()
         viewModelScope.launch {
+            val existing = userProfile.value ?: repo.fetchUserProfileOnce(uid)
+            val gender = existing?.gender ?: "male"
+            val fullPhone = existing?.fullPhone.orEmpty()
             val res = repo.updateUserNameAndAvatar(
                 uid = uid,
                 displayName = cleanName,
@@ -448,14 +456,19 @@ class CloudSyncViewModel(
         lastSyncedStreak = streakDays.coerceAtLeast(0)
         lastXpSyncAttemptMs = System.currentTimeMillis()
         viewModelScope.launch {
+            val today = CloudConstants.todayDateKey()
             repo.syncPrayerStatusToDirectory(
                 uid = uid,
                 prayerKey = prayerKey,
                 prayed = prayed,
-                dateKey = CloudConstants.todayDateKey(),
+                dateKey = today,
                 xp = xp,
                 streakDays = streakDays
             )
+            if (prayerKey == "fajr" && prayed) {
+                com.example.notifications.FajrWakeHelper.markAwakeTodayForUid(appContext, uid, today)
+                repo.markMyFajrWakeupsAwake(uid, today)
+            }
         }
     }
 
@@ -1180,14 +1193,18 @@ class CloudSyncViewModel(
             it.userId == targetUid && it.dateKey == today &&
                 (it.status == "prayed" || it.message.contains("خلاص صحي"))
         }
-        val wokeFromPing = sentWakeupPings.value.any {
+        val wokeFromSentPing = sentWakeupPings.value.any {
+            it.receiverUid == targetUid && it.dateKey == today &&
+                it.status in listOf("awake", "prayed")
+        }
+        val wokeFromAllAdminPings = adminAllWakeupPings.value.any {
             it.receiverUid == targetUid && it.dateKey == today &&
                 it.status in listOf("awake", "prayed")
         }
         val prayedFajr = sohbaDirectory.value.any {
             it.userId == targetUid && it.hasPrayedToday("fajr", today)
         }
-        return wokeFromList || wokeFromPing || prayedFajr
+        return wokeFromList || wokeFromSentPing || wokeFromAllAdminPings || prayedFajr
     }
 
     fun sendUrgentWakeupAlarm(
@@ -1203,6 +1220,10 @@ class CloudSyncViewModel(
         if (receiverUid.isBlank()) return
         if (receiverUid == uid) {
             _feedbackMessage.value = "لا يمكنك إرسال منبه لنفسك"
+            return
+        }
+        if (isMemberAwakeToday(receiverUid)) {
+            _feedbackMessage.value = "$receiverName خلاص صحي اليوم ✓ — التصحية مقفولة له"
             return
         }
         val myName = myPublicLabel()
@@ -1235,6 +1256,10 @@ class CloudSyncViewModel(
             _feedbackMessage.value = "لا يمكنك إرسال منبه لنفسك"
             return
         }
+        if (isMemberAwakeToday(receiver.userId)) {
+            _feedbackMessage.value = "$receiverLabel خلاص صحي اليوم ✓ — التصحية مقفولة له"
+            return
+        }
         val myName = myPublicLabel()
         viewModelScope.launch {
             val res = repo.sendWakeupPing(
@@ -1255,12 +1280,14 @@ class CloudSyncViewModel(
             val res = repo.replyWakeupPing(ping.id, status)
             res.onSuccess {
                 if (status == "awake" || status == "prayed") {
-                    repo.markMyFajrWakeupsAwake(uid, CloudConstants.todayDateKey())
+                    val today = CloudConstants.todayDateKey()
+                    com.example.notifications.FajrWakeHelper.markAwakeTodayForUid(appContext, uid, today)
+                    repo.markMyFajrWakeupsAwake(uid, today)
                 }
                 if (status == "prayed") onPrayedLocally()
                 val label = when (status) {
-                    "awake" -> "تم إبلاغ ${ping.senderName} إنك صاحي ✓ — لن يصلك منبه آخر اليوم"
-                    "prayed" -> "تقبل الله الفجر! تم إبلاغ ${ping.senderName} ✓"
+                    "awake" -> "تم إبلاغ الإدارة إنك صاحي ✓ — اتقفلت التصحية واتمسح طلبك"
+                    "prayed" -> "تقبل الله الفجر! اتقفلت التصحية واتمسح طلبك ✓"
                     else -> "تم إبلاغ ${ping.senderName} إنك نايم شوية 😴"
                 }
                 _feedbackMessage.value = label

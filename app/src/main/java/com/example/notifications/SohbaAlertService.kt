@@ -129,6 +129,7 @@ class SohbaAlertService : Service() {
             val curToday = com.example.data.cloud.CloudConstants.todayDateKey()
             pendingWakeupRetry?.let { mainHandler.removeCallbacks(it) }
             pendingWakeupRetry = null
+            if (FajrWakeHelper.isAwakeToday(this, curToday)) return
             for (doc in docs) {
                 val ping = doc.toObject(CloudWakeupPing::class.java, estimate) ?: continue
                 val pingId = ping.id.ifBlank { doc.id }
