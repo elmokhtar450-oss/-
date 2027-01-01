@@ -1005,143 +1005,25 @@ fun DailyProgramScreen(
                             }
                         }
 
-                        // Global Cloud Wakeup List
-                        if (cloudWakeups.isNotEmpty()) {
-                            item(key = "cloud_wakeup_header") {
-                                SectionHeader(
-                                    title = "مين عايزنا نصحيه اليوم (${cloudWakeups.size})",
-                                    subtitle = "اضغط «صحّيه الآن» لإرسال منبه فوري وقت الفجر"
-                                )
-                            }
-                            items(cloudWakeups, key = { "cloud_fw_${it.id}" }) { entry ->
-                                val isMine = entry.userId == myCloudUid && myCloudUid.isNotBlank()
-                                val alreadyAwake = entry.status == "prayed" ||
-                                    entry.message.contains("خلاص صحي") ||
-                                    sentWakeupPings.any {
-                                        it.receiverUid == entry.userId && it.dateKey == todayKey &&
-                                            it.status in listOf("awake", "prayed")
-                                    }
-                                Card(
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (alreadyAwake) MosqueEmerald.copy(alpha = 0.08f)
-                                        else MaterialTheme.colorScheme.surfaceContainerLowest
-                                    ),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = if (alreadyAwake) MosqueEmerald else MaterialTheme.colorScheme.primaryContainer,
-                                                    modifier = Modifier.size(40.dp)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            if (alreadyAwake) Icons.Rounded.CheckCircle else Icons.Rounded.Alarm,
-                                                            contentDescription = null,
-                                                            tint = if (alreadyAwake) Color.White else MaterialTheme.colorScheme.primary
-                                                        )
-                                                    }
-                                                }
-                                                Column {
-                                                    Text(
-                                                        entry.displayName.ifBlank { "عضو الصحبة" },
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (entry.governorate.isNotBlank()) {
-                                                        Text(
-                                                            entry.governorate,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (alreadyAwake) {
-                                                PillTag("خلاص صحي ✓", containerColor = MosqueEmerald, contentColor = Color.White)
-                                            } else if (isMine) {
-                                                IconButton(
-                                                    onClick = { cloudVm?.deleteFajrWakeup(entry.id) },
-                                                    modifier = Modifier.testTag("delete_wakeup_${entry.id}")
-                                                ) {
-                                                    Icon(
-                                                        Icons.Rounded.DeleteOutline,
-                                                        contentDescription = "حذف طلبي",
-                                                        tint = MaterialTheme.colorScheme.error
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (entry.message.isNotBlank()) {
-                                            Text(
-                                                entry.message,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (!isMine && !alreadyAwake && cloudVm != null) {
-                                            Button(
-                                                onClick = {
-                                                    cloudVm.sendUrgentWakeupAlarm(
-                                                        receiverUid = entry.userId,
-                                                        receiverName = entry.displayName,
-                                                        customMessage = "يلا اصحى لصلاة الفجر 🤍",
-                                                        isFajrWindowOpen = isFajrWindowOpen
-                                                    )
-                                                },
-                                                enabled = isFajrWindowOpen,
-                                                shape = RoundedCornerShape(14.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("wake_member_btn_${entry.id}")
-                                            ) {
-                                                Icon(
-                                                    if (isFajrWindowOpen) Icons.Rounded.NotificationsActive else Icons.Rounded.Lock,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    if (isFajrWindowOpen) "صحّيه الآن" else "متاح وقت الفجر فقط",
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        // Show ONLY the current user's own wake-up request; full list & wake-up alarm buttons are admins-only
+                        val myWakeups = if (myCloudUid.isBlank()) {
+                            emptyList()
+                        } else {
+                            cloudWakeups.filter { it.userId == myCloudUid }
                         }
-
-                        // Local Fallback List (if no cloud entries yet)
-                        if (cloudWakeups.isEmpty() && localWakeups.isNotEmpty()) {
-                            item(key = "local_wakeup_header") {
+                        if (myWakeups.isNotEmpty()) {
+                            item(key = "my_wakeup_header") {
                                 SectionHeader(
-                                    title = "قائمة إيقاظ الفجر المحلية (${localWakeups.size})",
-                                    subtitle = "أرسل تذكيراً أو حدّث الحالة"
+                                    title = "طلب الإيقاظ الخاص بك",
+                                    subtitle = "يصل طلبك للمشرفين لإيقاظك بمنبه فوري وقت الفجر"
                                 )
                             }
-                            items(localWakeups, key = { "local_fw_${it.id}" }) { entry ->
-                                Card(
+                            items(myWakeups, key = { "my_fw_${it.id}" }) { entry ->
+                                val alreadyAwake = entry.status == "prayed" || entry.message.contains("خلاص صحي")
+                                Surface(
                                     shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                    color = if (alreadyAwake) MosqueEmerald.copy(alpha = 0.10f)
+                                    else MaterialTheme.colorScheme.surfaceContainerLowest,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -1150,26 +1032,63 @@ fun DailyProgramScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            if (entry.isAwakeNow) Icons.Rounded.CheckCircle else Icons.Rounded.Alarm,
+                                            if (alreadyAwake) Icons.Rounded.CheckCircle else Icons.Rounded.AlarmOn,
                                             contentDescription = null,
-                                            tint = if (entry.isAwakeNow) MosqueEmerald else MaterialTheme.colorScheme.primary
+                                            tint = if (alreadyAwake) MosqueEmerald else MaterialTheme.colorScheme.primary
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                             Text(
-                                                if (entry.isAwakeNow) "خلاص صحي ✓"
-                                                else "قبل الفجر بـ ${entry.minutesBefore} د",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (entry.isAwakeNow) MosqueEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                                if (alreadyAwake) "تم تسجيل استيقاظك اليوم ✓" else "طلبك مسجّل بنجاح ✓",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (alreadyAwake) MosqueEmerald else MaterialTheme.colorScheme.onSurface
                                             )
+                                            if (entry.message.isNotBlank()) {
+                                                Text(
+                                                    entry.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
-                                        IconButton(onClick = { vm.sendFajrWakeupNudge(entry) }) {
-                                            Icon(Icons.Rounded.NotificationsActive, contentDescription = "إرسال تنبيه")
-                                        }
-                                        IconButton(onClick = { vm.deleteFajrEntry(entry) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
+                                        if (!alreadyAwake) {
+                                            IconButton(
+                                                onClick = { cloudVm?.deleteFajrWakeup(entry.id) },
+                                                modifier = Modifier.testTag("delete_wakeup_${entry.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "إلغاء طلبي",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                         }
                                     }
+                                }
+                            }
+                        }
+
+                        item(key = "admins_only_wake_info") {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AdminPanelSettings,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        "قائمة «مين عايز يصحى» وإرسال منبه «أنت صاحي؟» متاحة للمشرفين فقط لحماية خصوصيتكم وضمان وصول المنبه فوراً.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
                                 }
                             }
                         }

@@ -230,6 +230,57 @@ class CloudRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateUserNameAndAvatar(
+        uid: String,
+        displayName: String,
+        avatarIndex: Int,
+        gender: String,
+        fullPhone: String
+    ): Result<Unit> {
+        val cleanName = displayName.trim().take(80).ifEmpty { "عضو الصحبة" }
+        val safeGender = if (gender == "female") "female" else "male"
+        val prefix4 = CloudConstants.extractFirstFourDigits(fullPhone)
+        val publicDirectoryName = if (safeGender == "female") {
+            if (prefix4.isNotEmpty()) prefix4 else "••••"
+        } else {
+            cleanName
+        }
+        return try {
+            val userRef = db.document("users/$uid")
+            val dirRef = db.document("sohba_directory/$uid")
+            val dirExists = runCatching { dirRef.get().await().exists() }.getOrDefault(true)
+            val batch = db.batch()
+            batch.set(
+                userRef,
+                mapOf(
+                    "displayName" to cleanName,
+                    "avatarIndex" to avatarIndex.coerceIn(0, 20),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            )
+            if (dirExists) {
+                batch.set(
+                    dirRef,
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to publicDirectoryName,
+                        "avatarIndex" to avatarIndex.coerceIn(0, 20),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid + sohba_directory/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun syncUserXpToCloud(
         uid: String,
         xp: Int,
@@ -251,8 +302,17 @@ class CloudRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            handleFirestoreError(e, OperationType.UPDATE, "users/$uid + sohba_directory/$uid")
-            Result.failure(e)
+            // Fallback: if sohba_directory doc is missing (e.g. removed or delayed), still persist users/$uid XP
+            try {
+                db.document("users/$uid").update(payload).await()
+                runCatching { db.document("sohba_directory/$uid").update(payload).await() }
+                Result.success(Unit)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (inner: Throwable) {
+                handleFirestoreError(e, OperationType.UPDATE, "users/$uid + sohba_directory/$uid")
+                Result.failure(inner)
+            }
         }
     }
 
@@ -461,16 +521,15 @@ class CloudRepository(private val db: FirebaseFirestore) {
 
     suspend fun adminUpdateMemberXp(targetUid: String, newXp: Int): Result<Unit> {
         val safeXp = newXp.coerceAtLeast(0)
+        val payload = mapOf("xp" to safeXp, "updatedAt" to FieldValue.serverTimestamp())
         return try {
+            val dirRef = db.document("sohba_directory/$targetUid")
+            val dirExists = runCatching { dirRef.get().await().exists() }.getOrDefault(false)
             val batch = db.batch()
-            batch.update(
-                db.document("users/$targetUid"),
-                mapOf("xp" to safeXp, "updatedAt" to FieldValue.serverTimestamp())
-            )
-            batch.update(
-                db.document("sohba_directory/$targetUid"),
-                mapOf("xp" to safeXp, "updatedAt" to FieldValue.serverTimestamp())
-            )
+            batch.update(db.document("users/$targetUid"), payload)
+            if (dirExists) {
+                batch.update(dirRef, payload)
+            }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {

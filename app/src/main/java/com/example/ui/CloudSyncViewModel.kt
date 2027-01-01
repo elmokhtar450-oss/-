@@ -39,7 +39,7 @@ class CloudSyncViewModel(
     val profileLoaded: StateFlow<Boolean> = _profileLoaded.asStateFlow()
 
     val sohbaDirectory: StateFlow<List<CloudSohbaMember>> = repo.observeSohbaDirectory()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _adminUsersError = MutableStateFlow<String?>(null)
     val adminUsersError: StateFlow<String?> = _adminUsersError.asStateFlow()
@@ -157,7 +157,7 @@ class CloudSyncViewModel(
     }
 
     val dailyTasks: StateFlow<List<CloudDailyTask>> = repo.observeDailyTasks()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val dailyProgramPosts: StateFlow<List<CloudDailyProgramPost>> = repo.observeDailyProgramPosts()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -225,7 +225,7 @@ class CloudSyncViewModel(
     }
 
     val announcements: StateFlow<List<CloudAnnouncement>> = repo.observeAnnouncements()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val incomingReminders: StateFlow<List<CloudPrayerReminder>> = repo.observeIncomingReminders(uid)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -245,17 +245,17 @@ class CloudSyncViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val fajrWakeups: StateFlow<List<CloudFajrWakeup>> = repo.observeFajrWakeupEntries()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val incomingWakeupPings: StateFlow<List<CloudWakeupPing>> = repo.observeIncomingWakeupPings(uid)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val sentWakeupPings: StateFlow<List<CloudWakeupPing>> = repo.observeSentWakeupPings(uid)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val pendingWakeupPings: StateFlow<List<CloudWakeupPing>> = incomingWakeupPings
         .map { list -> list.filter { it.status == "pending" } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
@@ -375,9 +375,46 @@ class CloudSyncViewModel(
     private var lastSyncedXp: Int? = null
     private var lastSyncedStreak: Int? = null
     private var lastXpSyncAttemptMs: Long = 0L
+    private var lastProfileSyncAttemptMs: Long = 0L
 
     fun hasRecentXpSync(windowMs: Long = 4000L): Boolean =
         System.currentTimeMillis() - lastXpSyncAttemptMs < windowMs
+
+    fun hasRecentProfileSync(windowMs: Long = 5000L): Boolean =
+        System.currentTimeMillis() - lastProfileSyncAttemptMs < windowMs
+
+    fun updateDisplayNameAndAvatar(
+        displayName: String,
+        avatarIndex: Int,
+        onDone: () -> Unit = {}
+    ) {
+        val cleanName = displayName.trim()
+        if (cleanName.isEmpty()) return
+        val existing = userProfile.value
+        val gender = existing?.gender ?: "male"
+        val fullPhone = existing?.fullPhone.orEmpty()
+        lastProfileSyncAttemptMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            val res = repo.updateUserNameAndAvatar(
+                uid = uid,
+                displayName = cleanName,
+                avatarIndex = avatarIndex,
+                gender = gender,
+                fullPhone = fullPhone
+            )
+            res.onSuccess {
+                _feedbackMessage.value = if (gender == "female") {
+                    "تم حفظ اسمك في حسابك بخصوصية تامة 🤍"
+                } else {
+                    "تم تحديث اسمك وظهوره للصحبة العالمية فوراً ✓"
+                }
+                onDone()
+            }.onFailure { e ->
+                lastProfileSyncAttemptMs = 0L
+                _feedbackMessage.value = friendlyCloudErrorAr(e)
+            }
+        }
+    }
 
     fun lastKnownSyncedXp(): Int? = lastSyncedXp
 
@@ -651,6 +688,10 @@ class CloudSyncViewModel(
     }
 
     fun adminSaveTask(title: String, desc: String, category: String, xpReward: Int) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المشرف لنشر المهمة لكل الحسابات"
+            return
+        }
         viewModelScope.launch {
             val res = repo.saveDailyTask(
                 CloudDailyTask(
@@ -702,6 +743,10 @@ class CloudSyncViewModel(
         correctIndex: Int,
         answerText: String = ""
     ) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المشرف لنشر البند لكل الحسابات"
+            return
+        }
         viewModelScope.launch {
             val res = repo.saveDailyProgramPost(
                 CloudDailyProgramPost(
@@ -981,6 +1026,10 @@ class CloudSyncViewModel(
         targetCount: Int,
         benefit: String = ""
     ) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المشرف لنشر الذكر لكل الحسابات"
+            return
+        }
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return
         viewModelScope.launch {
@@ -1145,23 +1194,19 @@ class CloudSyncViewModel(
         receiverUid: String,
         receiverName: String,
         customMessage: String = "",
-        isFajrWindowOpen: Boolean = true
+        @Suppress("UNUSED_PARAMETER") isFajrWindowOpen: Boolean = true
     ) {
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "إرسال منبه «أنت صاحي؟» متاح للمشرفين فقط"
+            return
+        }
         if (receiverUid.isBlank()) return
         if (receiverUid == uid) {
             _feedbackMessage.value = "لا يمكنك إرسال منبه لنفسك"
             return
         }
-        if (!isFajrWindowOpen) {
-            _feedbackMessage.value = "ميزة «أنت صاحي / صحّيه» تُفتح تلقائياً قبل أذان الفجر بنص ساعة"
-            return
-        }
-        if (isMemberAwakeToday(receiverUid)) {
-            _feedbackMessage.value = "$receiverName خلاص صحي اليوم ✓ — لا يمكن إرسال منبه مرة أخرى"
-            return
-        }
         val myName = myPublicLabel()
-        val msg = customMessage.ifBlank { "يلا قوم اصحى! $myName بيصحّيك لصلاة الفجر ⏰" }
+        val msg = customMessage.ifBlank { "يلا قوم اصحى! $myName (الإدارة) بيصحّيك لصلاة الفجر ⏰" }
         viewModelScope.launch {
             val res = repo.sendWakeupPing(
                 senderUid = uid,
@@ -1179,15 +1224,15 @@ class CloudSyncViewModel(
     fun sendWakeupPing(
         receiver: CloudSohbaMember,
         message: String = "يلا قوم اصحى! أنت صاحي ولا لأ عشان صلاة الفجر؟ ⏰",
-        isFajrWindowOpen: Boolean = true
+        @Suppress("UNUSED_PARAMETER") isFajrWindowOpen: Boolean = true
     ) {
-        if (!isFajrWindowOpen) {
-            _feedbackMessage.value = "ميزة «أنت صاحي؟» تُفتح تلقائياً قبل أذان الفجر بنص ساعة"
+        if (!isCloudAdmin) {
+            _feedbackMessage.value = "إرسال منبه «أنت صاحي؟» متاح للمشرفين فقط"
             return
         }
         val receiverLabel = receiver.publicDisplayLabel()
-        if (isMemberAwakeToday(receiver.userId)) {
-            _feedbackMessage.value = "$receiverLabel خلاص صحي اليوم ✓ — لا يمكن إرسال منبه مرة أخرى"
+        if (receiver.userId == uid) {
+            _feedbackMessage.value = "لا يمكنك إرسال منبه لنفسك"
             return
         }
         val myName = myPublicLabel()
@@ -1200,7 +1245,7 @@ class CloudSyncViewModel(
                 message = message
             )
             _feedbackMessage.value = if (res.isSuccess) {
-                "تم إرسال منبه «يلا قوم اصحى» إلى $receiverLabel 🔔"
+                "تم إرسال منبه «يلا قوم اصحى» إلى $receiverLabel فوراً 🔔"
             } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
         }
     }

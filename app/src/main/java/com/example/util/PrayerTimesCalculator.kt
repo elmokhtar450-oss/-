@@ -164,30 +164,47 @@ object PrayerTimesCalculator {
     }
 
     fun getHijriDate(cal: Calendar = Calendar.getInstance()): HijriDateInfo {
-        val jd = julianDate(
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH) + 1,
-            cal.get(Calendar.DAY_OF_MONTH)
-        ).toInt()
-        val l = jd - 1948440 + 10632
-        val n = (l - 1) / 10631
-        val l2 = l - 10631 * n + 354
-        val j = ((10985 - l2) / 5316) * ((50 * l2) / 17719) +
-            (l2 / 5670) * ((43 * l2) / 15238)
-        val l3 = l2 - ((30 - j) / 15) * ((17719 * j) / 50) -
-            (j / 16) * ((15238 * j) / 43) + 29
-        val month = (24 * l3) / 709
-        val day = l3 - (709 * month) / 24
-        val year = 30 * n + j - 30
-        val monthName = hijriMonths.getOrElse(month - 1) { "محرم" }
+        val (day, month, year) = try {
+            val tzId = cal.timeZone.id
+            val icuTz = android.icu.util.TimeZone.getTimeZone(tzId)
+            val islamicCal = android.icu.util.IslamicCalendar(icuTz).apply {
+                calculationType = android.icu.util.IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
+                timeInMillis = cal.timeInMillis
+            }
+            Triple(
+                islamicCal.get(android.icu.util.Calendar.DAY_OF_MONTH),
+                islamicCal.get(android.icu.util.Calendar.MONTH) + 1,
+                islamicCal.get(android.icu.util.Calendar.YEAR)
+            )
+        } catch (_: Throwable) {
+            // Fallback tabular calculation (only if ICU is unavailable in a restricted host JVM)
+            val jd = julianDate(
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH)
+            ).toInt()
+            val l = jd - 1948440 + 10632
+            val n = (l - 1) / 10631
+            val l2 = l - 10631 * n + 354
+            val j = ((10985 - l2) / 5316) * ((50 * l2) / 17719) +
+                (l2 / 5670) * ((43 * l2) / 15238)
+            val l3 = l2 - ((30 - j) / 15) * ((17719 * j) / 50) -
+                (j / 16) * ((15238 * j) / 43) + 29
+            val m = (24 * l3) / 709
+            val d = l3 - (709 * m) / 24
+            val y = 30 * n + j - 30
+            Triple(d, m, y)
+        }
+        val safeMonth = month.coerceIn(1, 12)
+        val monthName = hijriMonths[safeMonth - 1]
         val dow = cal.get(Calendar.DAY_OF_WEEK)
 
         val fastingBadge = when {
-            month == 9 -> "شهر رمضان المبارك"
-            month == 12 && day == 9 -> "يوم عرفة"
-            month == 1 && day == 10 -> "يوم عاشوراء"
+            safeMonth == 9 -> "شهر رمضان المبارك"
+            safeMonth == 12 && day == 9 -> "يوم عرفة"
+            safeMonth == 1 && day == 10 -> "يوم عاشوراء"
             day in 13..15 -> "الأيام البيض"
-            month == 10 && day in 2..7 -> "الست من شوال"
+            safeMonth == 10 && day in 2..7 -> "الست من شوال"
             dow == Calendar.MONDAY -> "صيام الإثنين (سنة)"
             dow == Calendar.THURSDAY -> "صيام الخميس (سنة)"
             else -> null
@@ -195,7 +212,7 @@ object PrayerTimesCalculator {
 
         return HijriDateInfo(
             day = day,
-            month = month,
+            month = safeMonth,
             year = year,
             monthNameAr = monthName,
             formattedAr = "$day $monthName $year هـ",

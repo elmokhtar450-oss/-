@@ -18,7 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.cloud.CloudAppConfig
 import com.example.data.cloud.CloudConstants
 import com.example.data.cloud.CloudQuizAttempt
@@ -31,6 +37,8 @@ import com.example.ui.components.GlobalRefreshContainer
 import com.example.ui.components.GlobalRefreshIconButton
 import com.example.ui.components.PillTag
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SohbaDrawableImage
+import com.example.ui.theme.ArefRuqaaFontFamily
 import com.example.ui.theme.MosqueEmerald
 import com.example.ui.theme.StreakGold
 import com.example.util.AdminAccessLevel
@@ -70,7 +78,14 @@ fun AdminScreen(
     val cloudQuizAttempts by (cloudVm?.adminQuizAttempts?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val cloudQuizAttemptsError by (cloudVm?.adminQuizAttemptsError?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
     val cloudQuizAttemptsLoading by (cloudVm?.adminQuizAttemptsLoading?.collectAsState() ?: remember { mutableStateOf(false) })
+    val cloudWakeups by (cloudVm?.fajrWakeups?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val cloudSentWakeupPings by (cloudVm?.sentWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val todayDateKey by vm.todayDateKey.collectAsState()
+    val myAdminUid = cloudVm?.uid.orEmpty()
     val attemptsByUser = remember(cloudQuizAttempts) { cloudQuizAttempts.groupBy { it.userId } }
+    val uniqueAdhkarCount = remember(adhkar, cloudGlobalAdhkar) {
+        SeedData.AdhkarNormalizer.deduplicate(cloudGlobalAdhkar.map { it.entity } + adhkar).size
+    }
     val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
     val currentGoogleEmail = cloudVm?.userEmail.orEmpty()
 
@@ -84,19 +99,20 @@ fun AdminScreen(
         if (isFullAdmin) {
             listOf(
                 0 to "التحليلات",
+                3 to "نداء الفجر",
+                5 to "الحسابات",
                 10 to "التحديثات",
                 8 to "الإرسال",
-                5 to "الحسابات",
                 1 to "المهام",
                 2 to "البرنامج اليومي",
-                3 to "نداء الفجر",
-                4 to "نصوص التطبيق",
                 6 to "الأذكار",
                 7 to "المسابقات",
+                4 to "نصوص التطبيق",
                 9 to "السجل"
             )
         } else {
             listOf(
+                3 to "نداء الفجر",
                 2 to "البرنامج اليومي",
                 6 to "الأذكار",
                 7 to "المسابقات"
@@ -127,38 +143,7 @@ fun AdminScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(adminSnackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("لوحة التحكم", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                        Text(
-                            prefs.activeAdminName.ifBlank { if (isFullAdmin) "الإدارة" else "مشرف المحتوى" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
-                    }
-                },
-                actions = {
-                    GlobalRefreshIconButton(
-                        isRefreshing = isRefreshing,
-                        onRefresh = {
-                            vm.refreshAppData {
-                                if (isLiveCloudAdmin) cloudVm?.reloadAdminUsers()
-                                cloudVm?.refreshAppConfigNow(showToast = activeTabId == 10)
-                            }
-                        },
-                        testTag = "admin_refresh_button"
-                    )
-                }
-            )
-        }
+        snackbarHost = { SnackbarHost(adminSnackbarHostState) }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -166,23 +151,128 @@ fun AdminScreen(
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            // Illustrated Emerald & Gold Admin Control Header
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 128.dp)
+            ) {
+                SohbaDrawableImage(
+                    resId = R.drawable.img_prayer_night,
+                    contentDescription = "لوحة التحكم",
+                    modifier = Modifier.matchParentSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xD9052B22), Color(0xF0031C16))
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("admin_back_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "رجوع",
+                                    tint = Color.White
+                                )
+                            }
+                            Column {
+                                Text(
+                                    "لوحة التحكم والإشراف",
+                                    fontFamily = ArefRuqaaFontFamily,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFCE6B5)
+                                )
+                                Text(
+                                    prefs.activeAdminName.ifBlank { if (isFullAdmin) "الإدارة العامة" else "مشرف المحتوى والإيقاظ" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.86f)
+                                )
+                            }
+                        }
+                        GlobalRefreshIconButton(
+                            isRefreshing = isRefreshing,
+                            onRefresh = {
+                                vm.refreshAppData {
+                                    if (isLiveCloudAdmin) cloudVm?.reloadAdminUsers()
+                                    cloudVm?.refreshAppConfigNow(showToast = activeTabId == 10)
+                                }
+                            },
+                            testTag = "admin_refresh_button"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PillTag(
+                            text = if (isFullAdmin) "مشرف عام" else "مشرف محتوى",
+                            icon = Icons.Rounded.AdminPanelSettings,
+                            containerColor = Color(0xFFE7BE6A),
+                            contentColor = Color(0xFF2B1C00)
+                        )
+                        PillTag(
+                            text = if (isLiveCloudAdmin) "مزامنة عالمية ✓" else "وضع محلي",
+                            icon = if (isLiveCloudAdmin) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                            containerColor = if (isLiveCloudAdmin) Color(0xFF0E6E58) else Color.White.copy(alpha = 0.18f),
+                            contentColor = Color.White
+                        )
+                    }
+                }
+            }
+
+            // Icon-tagged Tab Bar
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(visibleTabs, key = { "admin_tab_${it.first}" }) { (tabId, label) ->
                     val active = activeTabId == tabId
+                    val tabIcon = adminTabIcon(tabId)
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(16.dp),
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
                         contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        shadowElevation = if (active) 2.dp else 0.dp,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { activeTabId = tabId }
+                            .testTag("admin_tab_$tabId")
                     ) {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = tabIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -234,7 +324,7 @@ fun AdminScreen(
                         }
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                StatCard("عدد الأذكار", "${adhkar.size + cloudGlobalAdhkar.size}", Icons.Rounded.MenuBook, Modifier.weight(1f))
+                                StatCard("الأذكار (غير مكررة)", "$uniqueAdhkarCount", Icons.Rounded.MenuBook, Modifier.weight(1f))
                                 StatCard("المسابقات", "${quizzes.size + cloudGlobalQuizzes.size}", Icons.Rounded.EmojiEvents, Modifier.weight(1f))
                             }
                         }
@@ -520,15 +610,90 @@ fun AdminScreen(
                     }
                 }
 
-                // Fajr Wake-Up Control Tab
+                // Admin-Only Fajr Wake-Up Control Center (available in BOTH Admin Panels)
                 3 -> {
+                    var wakeSearch by remember { mutableStateOf("") }
+                    val adminMembers = remember(cloudUsers, cloudDir, wakeSearch, myAdminUid) {
+                        val merged = linkedMapOf<String, Triple<String, String, Boolean>>() // uid -> (name, subtitle, isAwakeOrPrayedFajr)
+                        cloudDir.forEach { m ->
+                            if (m.userId.isNotBlank() && m.userId != myAdminUid && m.activeAccount) {
+                                val sub = listOfNotNull(
+                                    m.maskedPhoneDisplay().takeIf { it.isNotBlank() },
+                                    m.governorate.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                merged[m.userId] = Triple(
+                                    m.displayName.ifBlank { m.publicDisplayLabel() },
+                                    sub,
+                                    m.hasPrayedToday("fajr", todayDateKey)
+                                )
+                            }
+                        }
+                        cloudUsers.forEach { u ->
+                            val tUid = u.userId.ifBlank { u.id }
+                            if (tUid.isNotBlank() && tUid != myAdminUid && u.activeAccount) {
+                                val sub = listOfNotNull(
+                                    u.governorate.takeIf { it.isNotBlank() },
+                                    u.country.takeIf { it.isNotBlank() }
+                                ).joinToString("، ")
+                                val prev = merged[tUid]
+                                merged[tUid] = Triple(
+                                    u.displayName.ifBlank { prev?.first ?: "عضو الصحبة" },
+                                    sub.ifBlank { prev?.second.orEmpty() },
+                                    prev?.third ?: false
+                                )
+                            }
+                        }
+                        val q = wakeSearch.trim().lowercase()
+                        merged.entries.filter { (_, triple) ->
+                            q.isEmpty() || triple.first.lowercase().contains(q) || triple.second.lowercase().contains(q)
+                        }
+                    }
+
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!isLiveCloudAdmin) {
+                            item(key = "wake_admin_cloud_warn") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                                        Text(
+                                            "تنبيه: لتشغيل المنبه الفوري على هواتف المستخدمين وإرسال نداء «أنت صاحي؟» يجب تسجيل الدخول بحساب جوجل المعتمد للمشرف (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         item(key = "fajr_broadcast_card") {
-                            Card(shape = RoundedCornerShape(22.dp)) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("إدارة نداء الفجر وإيقاظ الصحبة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Card(
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("مركز إيقاظ الفجر (للمشرفين فقط)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                        PillTag(
+                                            text = "${cloudWakeups.size} طلب",
+                                            containerColor = MosqueEmerald.copy(alpha = 0.14f),
+                                            contentColor = MosqueEmerald
+                                        )
+                                    }
                                     Text(
-                                        "صاحي الآن: ${fajrWakeups.count { it.isAwakeNow }} • صلّوا الفجر: ${fajrWakeups.count { it.prayedFajr }} • يريدون تصحية: ${fajrWakeups.count { it.wantsWakeup }}",
+                                        "المنبه الفوري يعمل على هاتف العضو في أي وقت بمجرد ضغط «أنت صاحي؟» أو «صحّيه الآن»، ويظهر معه شاشة الرد (صاحي / صلّيت / نايم).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -538,37 +703,227 @@ fun AdminScreen(
                                             if (isLiveCloudAdmin) {
                                                 cloudVm?.adminSaveAnnouncement(
                                                     title = "نداء إيقاظ لصلاة الفجر ⏰",
-                                                    body = "الصلاة خير من النوم 🤍 قوم يلا صلِّ الفجر وساعد الصحبة على الاستيقاظ!",
-                                                    priority = "high"
+                                                    body = "الصلاة خير من النوم 🤍 قوم يلا صلِّ الفجر!",
+                                                    priority = "urgent"
                                                 )
                                             }
                                         },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                                        colors = ButtonDefaults.buttonColors(containerColor = MosqueEmerald, contentColor = Color.White),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("admin_fajr_broadcast_btn")
                                     ) {
                                         Icon(Icons.Rounded.Campaign, contentDescription = null)
                                         Spacer(Modifier.width(8.dp))
-                                        Text(if (isLiveCloudAdmin) "إرسال نداء إيقاظ الفجر للجميع عالمياً" else "إرسال نداء إيقاظ الفجر للجميع الآن")
+                                        Text(if (isLiveCloudAdmin) "إرسال نداء إيقاظ الفجر للجميع عالمياً" else "إرسال نداء إيقاظ الفجر محلياً", fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
                         }
-                        items(fajrWakeups, key = { "admin_fw_${it.id}" }) { entry ->
-                            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(entry.personName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        val stateStr = buildString {
-                                            if (entry.prayedFajr) append("صلّى الفجر ✓ ")
-                                            else if (entry.isAwakeNow) append("صاحي الآن ")
-                                            if (entry.wantsWakeup) append("• صحّيه قبل ${entry.minutesBefore} د")
-                                        }.ifBlank { "مسجّل" }
-                                        Text(stateStr, style = MaterialTheme.typography.bodySmall, color = MosqueEmerald)
+
+                        // Section 1: Cloud "مين عايز يصحى للفجر" requests
+                        item(key = "cloud_wake_req_hdr") {
+                            SectionHeader(
+                                title = "طلبات «مين عايز يصحى للفجر» (${cloudWakeups.size})",
+                                subtitle = "يظهر هنا كل عضو طلب إيقاظه — المشرف فقط يمكنه تشغيل المنبه"
+                            )
+                        }
+                        if (cloudWakeups.isEmpty()) {
+                            item(key = "cloud_wake_req_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "لا توجد طلبات إيقاظ مسجلة حالياً.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(cloudWakeups, key = { "admin_cfw_${it.id}" }) { entry ->
+                                val alreadyAwake = entry.status == "prayed" ||
+                                    entry.message.contains("خلاص صحي") ||
+                                    cloudSentWakeupPings.any {
+                                        it.receiverUid == entry.userId && it.dateKey == todayDateKey &&
+                                            it.status in listOf("awake", "prayed")
                                     }
-                                    IconButton(onClick = { vm.sendFajrWakeupNudge(entry) }) {
-                                        Icon(Icons.Rounded.NotificationsActive, contentDescription = "تصحيه", tint = MaterialTheme.colorScheme.primary)
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (alreadyAwake) MosqueEmerald.copy(alpha = 0.08f)
+                                        else MaterialTheme.colorScheme.surfaceContainerLowest
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Icon(
+                                                if (alreadyAwake) Icons.Rounded.CheckCircle else Icons.Rounded.Alarm,
+                                                contentDescription = null,
+                                                tint = if (alreadyAwake) MosqueEmerald else MaterialTheme.colorScheme.primary
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(entry.displayName.ifBlank { "عضو الصحبة" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                                if (entry.governorate.isNotBlank()) {
+                                                    Text(entry.governorate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            if (alreadyAwake) {
+                                                PillTag("صاحي ✓", containerColor = MosqueEmerald, contentColor = Color.White)
+                                            }
+                                            IconButton(onClick = { cloudVm?.deleteFajrWakeup(entry.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف الطلب", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                        if (entry.message.isNotBlank()) {
+                                            Text(entry.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (entry.userId != myAdminUid && entry.userId.isNotBlank()) {
+                                            Button(
+                                                onClick = {
+                                                    cloudVm?.sendUrgentWakeupAlarm(
+                                                        receiverUid = entry.userId,
+                                                        receiverName = entry.displayName.ifBlank { "عضو الصحبة" },
+                                                        customMessage = "يلا اصحى لصلاة الفجر! الإدارة بتصحّيك ⏰"
+                                                    )
+                                                },
+                                                enabled = isLiveCloudAdmin,
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_wake_req_${entry.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (alreadyAwake) "إرسال منبه مرة أخرى 🔔" else "صحّيه الآن 🔔", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
-                                    IconButton(onClick = { vm.deleteFajrEntry(entry) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+
+                        // Section 2: All Members — "أنت صاحي؟"
+                        item(key = "admin_all_members_wake_hdr") {
+                            Spacer(Modifier.height(6.dp))
+                            SectionHeader(
+                                title = "كل الأعضاء — «أنت صاحي؟» (${adminMembers.size})",
+                                subtitle = "أرسل منبه إيقاظ فوري لأي عضو نشط في التطبيق"
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = wakeSearch,
+                                onValueChange = { wakeSearch = it },
+                                label = { Text("ابحث بالاسم أو المحافظة") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("admin_wake_search_input")
+                            )
+                        }
+                        if (adminMembers.isEmpty()) {
+                            item(key = "admin_all_members_wake_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "لا يوجد أعضاء مطابقون حالياً.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(adminMembers, key = { "admin_wm_${it.key}" }) { (targetUid, info) ->
+                                val (memberName, memberSub, prayedFajr) = info
+                                val pingAwake = cloudSentWakeupPings.any {
+                                    it.receiverUid == targetUid && it.dateKey == todayDateKey &&
+                                        it.status in listOf("awake", "prayed")
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(memberName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (memberSub.isNotBlank()) {
+                                                Text(memberSub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (prayedFajr || pingAwake) {
+                                                Text(
+                                                    if (prayedFajr) "صلّى الفجر اليوم ✓" else "صاحي اليوم ✓",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MosqueEmerald,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                cloudVm?.sendUrgentWakeupAlarm(
+                                                    receiverUid = targetUid,
+                                                    receiverName = memberName,
+                                                    customMessage = "أنت صاحي ولا لأ؟ يلا اصحى لصلاة الفجر ⏰"
+                                                )
+                                            },
+                                            enabled = isLiveCloudAdmin,
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("admin_ping_member_$targetUid")
+                                        ) {
+                                            Icon(Icons.Rounded.WbTwilight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("أنت صاحي؟", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Section 3: Sent Wake-Up Pings & Live Replies
+                        if (cloudSentWakeupPings.isNotEmpty()) {
+                            item(key = "admin_sent_wake_hdr") {
+                                Spacer(Modifier.height(6.dp))
+                                SectionHeader(title = "سجل نداءات «أنت صاحي» المرسلة (${cloudSentWakeupPings.size})")
+                            }
+                            items(cloudSentWakeupPings.take(20), key = { "admin_sw_${it.id}" }) { ping ->
+                                val (badgeLabel, badgeColor, icon) = when (ping.status) {
+                                    "awake" -> Triple("صاحي ☀️", MaterialTheme.colorScheme.primary, Icons.Rounded.WbSunny)
+                                    "prayed" -> Triple("صلّى ✓", MosqueEmerald, Icons.Rounded.CheckCircle)
+                                    "sleeping" -> Triple("نايم 😴", MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Bedtime)
+                                    else -> Triple("بانتظار الرد", StreakGold, Icons.Rounded.Schedule)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(icon, contentDescription = badgeLabel, tint = badgeColor)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("إلى ${ping.receiverName}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            Text(ping.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        PillTag(
+                                            text = badgeLabel,
+                                            containerColor = badgeColor.copy(alpha = 0.16f),
+                                            contentColor = badgeColor
+                                        )
                                     }
                                 }
                             }
@@ -1028,17 +1383,27 @@ fun AdminScreen(
                                     Button(
                                         onClick = {
                                             val count = countStr.toIntOrNull() ?: 1
-                                            vm.adminAddDhikr(cat.first, cat.second, text, ref, count, "", selectedRole)
                                             if (isLiveCloudAdmin) {
-                                                cloudVm?.adminAddGlobalDhikr(
-                                                    categoryKey = cat.first,
-                                                    categoryLabel = cat.second,
-                                                    text = text,
-                                                    reference = ref,
-                                                    targetCount = count
-                                                )
+                                                val existsDup = (cloudGlobalAdhkar.map { it.entity } + adhkar).any {
+                                                    SeedData.AdhkarNormalizer.dedupeKey(it.categoryKey, it.text) ==
+                                                        SeedData.AdhkarNormalizer.dedupeKey(cat.first, text)
+                                                }
+                                                if (existsDup) {
+                                                    vm.showToast("هذا الذكر موجود بالفعل في نفس القسم بدون تكرار ✓")
+                                                } else {
+                                                    cloudVm?.adminAddGlobalDhikr(
+                                                        categoryKey = cat.first,
+                                                        categoryLabel = cat.second,
+                                                        text = text,
+                                                        reference = ref,
+                                                        targetCount = count
+                                                    )
+                                                    text = ""; ref = ""; countStr = "3"
+                                                }
+                                            } else {
+                                                vm.adminAddDhikr(cat.first, cat.second, text, ref, count, "", selectedRole)
+                                                text = ""; ref = ""; countStr = "3"
                                             }
-                                            text = ""; ref = ""; countStr = "3"
                                         },
                                         enabled = text.isNotBlank(),
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -2322,18 +2687,42 @@ private fun QuizSummaryMiniCard(label: String, value: String, modifier: Modifier
     }
 }
 
+private fun adminTabIcon(tabId: Int): ImageVector = when (tabId) {
+    0 -> Icons.Rounded.Analytics
+    1 -> Icons.Rounded.Checklist
+    2 -> Icons.Rounded.AutoAwesome
+    3 -> Icons.Rounded.WbTwilight
+    4 -> Icons.Rounded.EditNote
+    5 -> Icons.Rounded.Groups
+    6 -> Icons.Rounded.MenuBook
+    7 -> Icons.Rounded.EmojiEvents
+    8 -> Icons.Rounded.Campaign
+    9 -> Icons.Rounded.HistoryEdu
+    10 -> Icons.Rounded.SystemUpdate
+    else -> Icons.Rounded.Dashboard
+}
+
 @Composable
-private fun StatCard(title: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier) {
+private fun StatCard(title: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(8.dp))
-            Text(value, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
-            Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+            }
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+

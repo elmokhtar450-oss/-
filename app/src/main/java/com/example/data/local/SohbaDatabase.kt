@@ -232,6 +232,22 @@ abstract class SohbaDatabase : RoomDatabase() {
             if (dao.countAdhkar() == 0) {
                 seedInitialData(dao)
             } else {
+                // Deduplicate existing adhkar rows (by normalized category + text) and merge new seed entries
+                val existing = dao.getAllAdhkarOnce()
+                val seenKeys = HashSet<String>()
+                for (item in existing) {
+                    val key = SeedData.AdhkarNormalizer.dedupeKey(item.categoryKey, item.text)
+                    if (!seenKeys.add(key)) {
+                        dao.deleteDhikrById(item.id)
+                    }
+                }
+                val missing = SeedData.initialAdhkar.filter { seed ->
+                    val key = SeedData.AdhkarNormalizer.dedupeKey(seed.categoryKey, seed.text)
+                    seenKeys.add(key)
+                }
+                if (missing.isNotEmpty()) {
+                    dao.insertAdhkar(missing)
+                }
                 if (dao.countDailyTasks() == 0) dao.insertDailyTasks(defaultTasks)
                 if (dao.countAppConfig() == 0) dao.insertAppConfigs(defaultAppConfigs)
                 if (dao.countDailyPosts() == 0) dao.insertDailyPosts(defaultDailyPosts)

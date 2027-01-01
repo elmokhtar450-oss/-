@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.AdhkarItemEntity
+import com.example.data.local.SeedData
 import com.example.data.local.TasbihFormulaEntity
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
@@ -79,15 +80,6 @@ private val adhkarCategoryCards = listOf(
         matchKeys = setOf("evening")
     ),
     AdhkarCategoryCardInfo(
-        key = "sleep",
-        title = "أذكار النوم",
-        subtitle = "اختم يومك بسكينة وذكر قبل المنام",
-        imageRes = R.drawable.img_adhkar_sleep,
-        icon = Icons.Rounded.Bedtime,
-        overlayColor = Color(0xFF28214F),
-        matchKeys = setOf("sleep")
-    ),
-    AdhkarCategoryCardInfo(
         key = "prayer",
         title = "أذكار بعد الصلاة",
         subtitle = "التسبيح والتحميد والتكبير عقب الصلوات",
@@ -97,13 +89,58 @@ private val adhkarCategoryCards = listOf(
         matchKeys = setOf("prayer")
     ),
     AdhkarCategoryCardInfo(
-        key = "daily_all",
-        title = "أذكار الاستيقاظ واليوم والليلة",
-        subtitle = "الاستيقاظ، الطعام، المسجد، السفر، والأذكار الجامعة",
+        key = "sleep",
+        title = "أذكار النوم",
+        subtitle = "اختم يومك بسكينة وذكر قبل المنام",
+        imageRes = R.drawable.img_adhkar_sleep,
+        icon = Icons.Rounded.Bedtime,
+        overlayColor = Color(0xFF28214F),
+        matchKeys = setOf("sleep")
+    ),
+    AdhkarCategoryCardInfo(
+        key = "wakeup",
+        title = "أذكار الاستيقاظ",
+        subtitle = "حمد الله والثناء عليه عند القيام من النوم",
+        imageRes = R.drawable.img_prayer_daylight,
+        icon = Icons.Rounded.WbTwilight,
+        overlayColor = Color(0xFF8A5A1A),
+        matchKeys = setOf("wakeup")
+    ),
+    AdhkarCategoryCardInfo(
+        key = "mosque",
+        title = "المسجد والوضوء",
+        subtitle = "أذكار الوضوء والذهاب إلى المسجد ودخوله",
+        imageRes = R.drawable.img_prayer_night,
+        icon = Icons.Rounded.WaterDrop,
+        overlayColor = Color(0xFF0B4F4A),
+        matchKeys = setOf("mosque")
+    ),
+    AdhkarCategoryCardInfo(
+        key = "food",
+        title = "الطعام والشراب",
+        subtitle = "البركة والشكر قبل الأكل وبعده",
+        imageRes = R.drawable.img_adhkar_tasbih,
+        icon = Icons.Rounded.Restaurant,
+        overlayColor = Color(0xFF1D5E43),
+        matchKeys = setOf("food")
+    ),
+    AdhkarCategoryCardInfo(
+        key = "travel",
+        title = "السفر والركوب",
+        subtitle = "أدعية الركوب وحفظ الله في الطريق والرجوع",
+        imageRes = R.drawable.img_missed_prayers_banner,
+        icon = Icons.Rounded.DirectionsCar,
+        overlayColor = Color(0xFF1A435E),
+        matchKeys = setOf("travel")
+    ),
+    AdhkarCategoryCardInfo(
+        key = "general",
+        title = "المنزل والكرب والأدعية الجامعة",
+        subtitle = "أذكار الخروج والدخول وتفريج الكرب والاستخارة",
         imageRes = R.drawable.img_adhkar_tasbih,
         icon = Icons.Rounded.Spa,
         overlayColor = Color(0xFF0F5C4E),
-        matchKeys = setOf("wakeup", "food", "travel", "mosque", "general")
+        matchKeys = setOf("general")
     )
 )
 
@@ -126,7 +163,7 @@ fun AdhkarScreen(
             val current = vm.getCloudDhikrCountToday(item.entity.id)
             item.entity.copy(currentCount = current.coerceAtMost(item.entity.targetCount))
         }
-        cloudEntities + adhkar
+        SeedData.AdhkarNormalizer.deduplicate(cloudEntities + adhkar)
     }
 
     var mode by remember { mutableIntStateOf(0) } // 0 = DailyProgram, 1 = Adhkar, 2 = Tasbih
@@ -248,18 +285,30 @@ private fun AdhkarListSection(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "adhkar_overview_hdr") {
-                Column(modifier = Modifier.padding(bottom = 2.dp)) {
-                    Text(
-                        "حصن المسلم اليومي",
-                        fontFamily = ArefRuqaaFontFamily,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        "اختر قسم الأذكار لفتحه بالعدّاد التفاعلي والصوت",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "حصن المسلم اليومي",
+                            fontFamily = ArefRuqaaFontFamily,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            "اختر قسم الأذكار لفتحه بالعدّاد التفاعلي والصوت",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    PillTag(
+                        text = "${allAdhkar.size} ذكر",
+                        icon = Icons.Rounded.Verified,
+                        containerColor = MosqueEmerald.copy(alpha = 0.14f),
+                        contentColor = MosqueEmerald
                     )
                 }
             }

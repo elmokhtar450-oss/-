@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.*
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.SohbaViewModel
 import com.example.ui.components.*
 import com.example.ui.theme.ArefRuqaaFontFamily
@@ -38,7 +39,8 @@ import com.example.ui.theme.ThemeMode
 @Composable
 fun ProfileScreen(
     vm: SohbaViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cloudVm: CloudSyncViewModel? = null
 ) {
     val context = LocalContext.current
     val prefs by vm.prefs.collectAsState()
@@ -499,10 +501,18 @@ fun ProfileScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    vm.updateProfile(name, bio, avatar)
-                    showEditDialog = false
-                }) { Text("حفظ") }
+                Button(
+                    onClick = {
+                        val cleanName = name.trim()
+                        if (cleanName.isNotEmpty()) {
+                            vm.updateProfile(cleanName, bio.trim(), avatar)
+                            cloudVm?.updateDisplayNameAndAvatar(cleanName, avatar)
+                            showEditDialog = false
+                        }
+                    },
+                    enabled = name.isNotBlank(),
+                    modifier = Modifier.testTag("save_profile_edit_button")
+                ) { Text("حفظ") }
             },
             dismissButton = { TextButton(onClick = { showEditDialog = false }) { Text("إلغاء") } }
         )

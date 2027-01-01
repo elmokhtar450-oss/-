@@ -231,6 +231,8 @@ class MainActivity : ComponentActivity() {
                             LaunchedEffect(uid, userProfile, syncedLocalUid) {
                                 val p = userProfile
                                 if (syncedLocalUid == uid && p != null && p.profileCompleted) {
+                                    // Don't overwrite freshly saved display name with a stale snapshot
+                                    if (cloudVm.hasRecentProfileSync(5000L)) return@LaunchedEffect
                                     // Pull admin remote XP updates only when no local XP push is in flight
                                     val syncedVal = cloudVm.lastKnownSyncedXp()
                                     val adminChangedXp = syncedVal != null &&
@@ -334,11 +336,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Fire NON-STOP full-screen wake alarm ONLY during Fajr window AND ONCE per Fajr!
-                            LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount, isFajrWindowOpen) {
+                            // Fire NON-STOP full-screen wake alarm IMMEDIATELY for fresh admin wakeup pings!
+                            LaunchedEffect(pendingWakeupPings, userProfile?.activeAccount) {
                                 if (userProfile?.activeAccount == false) return@LaunchedEffect
-                                if (!isFajrWindowOpen || FajrWakeHelper.isAwakeToday(context)) return@LaunchedEffect
-                                val cutoffMs = System.currentTimeMillis() - 60L * 60_000L
+                                val cutoffMs = System.currentTimeMillis() - 120L * 60_000L
                                 pendingWakeupPings.forEach { ping ->
                                     val key = "wake_${ping.id}"
                                     val createdMs = ping.createdAt?.toDate()?.time ?: System.currentTimeMillis()
@@ -425,8 +426,9 @@ class MainActivity : ComponentActivity() {
                             }
 
                             // Sync today's prayer checkmarks live to worldwide Sohba directory (only AFTER local logs are isolated to this uid!)
-                            LaunchedEffect(todayPrayers, userProfile?.profileCompleted, todayDateKey, syncedLocalUid) {
+                            LaunchedEffect(todayPrayers, prefs.totalXp, userProfile?.profileCompleted, todayDateKey, syncedLocalUid) {
                                 if (syncedLocalUid == uid && userProfile?.profileCompleted == true) {
+                                    val safeXp = maxOf(prefs.totalXp, userProfile?.xp ?: 0)
                                     todayPrayers.forEach { log ->
                                         val prayed = log.statusKey == PrayerStatus.ON_TIME.key ||
                                             log.statusKey == PrayerStatus.IN_MOSQUE.key
@@ -434,7 +436,7 @@ class MainActivity : ComponentActivity() {
                                             cloudVm.syncPrayerCheck(
                                                 prayerKey = log.prayerKey,
                                                 prayed = true,
-                                                xp = prefs.totalXp,
+                                                xp = safeXp,
                                                 streakDays = prefs.streakDays
                                             )
                                         }
@@ -532,14 +534,11 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 else -> {
-                                    val visibleWakeups = if (isFajrWindowOpen && !FajrWakeHelper.isAwakeToday(context)) {
-                                        pendingWakeupPings
-                                    } else emptyList()
                                     SohbaRootApp(
                                         vm = vm,
                                         cloudVm = cloudVm,
                                         pendingReminders = pendingReminders,
-                                        pendingWakeupPings = visibleWakeups
+                                        pendingWakeupPings = pendingWakeupPings
                                     )
                                     val pastUnloggedPrayers = remember(schedule, todayPrayers, nowMin) {
                                         PrayerType.entries.filter { p ->
@@ -1594,7 +1593,7 @@ private fun SohbaRootApp(
                                         MainTab.QURAN -> QuranScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                         MainTab.ADHKAR -> AdhkarScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                         MainTab.SOHBA -> SohbaScreen(vm = vm, cloudVm = cloudVm, modifier = contentMod)
-                                        MainTab.PROFILE -> ProfileScreen(vm, contentMod)
+                                        MainTab.PROFILE -> ProfileScreen(vm = vm, modifier = contentMod, cloudVm = cloudVm)
                                     }
                                 }
                             }

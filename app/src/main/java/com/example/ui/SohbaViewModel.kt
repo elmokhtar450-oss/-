@@ -898,11 +898,17 @@ class SohbaViewModel(application: Application) : AndroidViewModel(application) {
         allowXpOverwrite: Boolean = false
     ) {
         viewModelScope.launch {
-            val targetXp = if (allowXpOverwrite || lastHydratedXpUid != uid) {
-                lastHydratedXpUid = uid
-                profile.xp
-            } else {
-                prefs.value.totalXp
+            val targetXp = when {
+                allowXpOverwrite -> {
+                    lastHydratedXpUid = uid
+                    profile.xp
+                }
+                lastHydratedXpUid != uid -> {
+                    lastHydratedXpUid = uid
+                    if (prefs.value.activeUid == uid) maxOf(prefs.value.totalXp, profile.xp)
+                    else profile.xp
+                }
+                else -> maxOf(prefs.value.totalXp, profile.xp)
             }
             repo.prefs.syncAccountProfile(
                 uid = uid,

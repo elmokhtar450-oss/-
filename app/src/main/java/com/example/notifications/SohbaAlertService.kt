@@ -125,9 +125,10 @@ class SohbaAlertService : Service() {
         }
 
         fun handleWakeupPingDocs(docs: List<DocumentSnapshot>) {
-            val cutoffMs = System.currentTimeMillis() - 90L * 60_000L
+            val cutoffMs = System.currentTimeMillis() - 120L * 60_000L
             val curToday = com.example.data.cloud.CloudConstants.todayDateKey()
-            var hasWaitingForWindow = false
+            pendingWakeupRetry?.let { mainHandler.removeCallbacks(it) }
+            pendingWakeupRetry = null
             for (doc in docs) {
                 val ping = doc.toObject(CloudWakeupPing::class.java, estimate) ?: continue
                 val pingId = ping.id.ifBlank { doc.id }
@@ -135,35 +136,15 @@ class SohbaAlertService : Service() {
                     ?: if (ping.dateKey == curToday || doc.metadata.hasPendingWrites()) System.currentTimeMillis() else 0L
                 val key = "wake_$pingId"
                 if (pingId.isNotBlank() && ping.status == "pending" && createdMs >= cutoffMs && !alreadyNotified(key)) {
-                    val awakeToday = FajrWakeHelper.isAwakeTodayForUid(this, uid)
-                    val windowOpen = FajrWakeHelper.isFajrWakeWindowActiveNow(this)
-                    if (!awakeToday && windowOpen) {
-                        markNotified(key)
-                        WakeAlarmService.start(
-                            context = this,
-                            docId = pingId,
-                            senderName = ping.senderName,
-                            message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
-                        )
-                    } else if (!awakeToday) {
-                        hasWaitingForWindow = true
-                        android.util.Log.d(
-                            TAG,
-                            "Deferring wakeup ping $pingId until Fajr window opens"
-                        )
-                    }
+                    markNotified(key)
+                    android.util.Log.i(TAG, "Starting WakeAlarmService immediately for admin ping=$pingId")
+                    WakeAlarmService.start(
+                        context = this,
+                        docId = pingId,
+                        senderName = ping.senderName.ifBlank { "إدارة الصحبة الصالحة" },
+                        message = ping.message.ifBlank { "يلا قوم اصحى لصلاة الفجر! ⏰" }
+                    )
                 }
-            }
-            pendingWakeupRetry?.let { mainHandler.removeCallbacks(it) }
-            pendingWakeupRetry = null
-            if (hasWaitingForWindow) {
-                val retry = Runnable {
-                    if (activeUid == uid) {
-                        handleWakeupPingDocs(docs)
-                    }
-                }
-                pendingWakeupRetry = retry
-                mainHandler.postDelayed(retry, 60_000L)
             }
         }
 

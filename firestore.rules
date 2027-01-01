@@ -331,7 +331,8 @@ service cloud.firestore {
         || resource.data.senderUid == request.auth.uid
         || isAdmin()
       );
-      allow create: if isSignedIn()
+      // Only verified admins can trigger urgent wake-up alarms on members' devices
+      allow create: if isAdmin()
         && request.resource.data.keys().hasOnly([
           'senderUid', 'senderName', 'receiverUid', 'receiverName',
           'message', 'status', 'dateKey', 'createdAt', 'updatedAt'

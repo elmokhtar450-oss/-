@@ -455,4 +455,61 @@ class FullAppAuditTest {
             quizBlock.contains("allow update: if false;")
         )
     }
+
+    @Test
+    fun `seed adhkar catalog is rich and contains zero duplicates per category`() {
+        val all = com.example.data.local.SeedData.initialAdhkar
+        assertTrue("Expected rich Adhkar catalog (>= 70 items), got ${all.size}", all.size >= 70)
+        val keys = all.map {
+            com.example.data.local.SeedData.AdhkarNormalizer.dedupeKey(it.categoryKey, it.text)
+        }
+        assertEquals(
+            "No duplicate normalized adhkar allowed within any category",
+            all.size,
+            keys.toSet().size
+        )
+        val categories = all.map { it.categoryKey }.toSet()
+        listOf("morning", "evening", "prayer", "sleep", "wakeup", "mosque", "food", "travel", "general").forEach { cat ->
+            assertTrue("Category '$cat' must have at least 1 dhikr", cat in categories)
+        }
+    }
+
+    @Test
+    fun `adhkar normalizer strips tashkeel alef variants punctuation and spaces`() {
+        val norm = com.example.data.local.SeedData.AdhkarNormalizer
+        val a = "أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ،"
+        val b = "اصبحنا   واصبح الملك لله!"
+        assertEquals(norm.normalize(a), norm.normalize(b))
+        val item1 = com.example.data.local.AdhkarItemEntity(id = 1, categoryKey = "morning", categoryLabel = "الصباح", text = a, reference = "", targetCount = 1)
+        val item2 = com.example.data.local.AdhkarItemEntity(id = 2, categoryKey = "morning", categoryLabel = "الصباح", text = b, reference = "", targetCount = 1)
+        assertEquals(1, norm.deduplicate(listOf(item1, item2)).size)
+    }
+
+    @Test
+    fun `hijri date returns valid umm al qura date for known gregorian day`() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 31, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val hijri = PrayerTimesCalculator.getHijriDate(cal)
+        assertTrue("Hijri year should be 1448 for Dec 31 2026, got ${hijri.year}", hijri.year in 1447..1449)
+        assertTrue("Hijri month valid 1..12, got ${hijri.month}", hijri.month in 1..12)
+        assertTrue("Hijri day valid 1..30, got ${hijri.day}", hijri.day in 1..30)
+        assertTrue("Formatted Hijri string must end with هـ", hijri.formattedAr.endsWith("هـ"))
+    }
+
+    @Test
+    fun `firestore rules restrict wakeup_pings creation to admins only`() {
+        val rulesFile = java.io.File("firestore.rules").takeIf { it.exists() }
+            ?: java.io.File("../firestore.rules")
+        assertTrue("firestore.rules must exist", rulesFile.exists())
+        val content = rulesFile.readText()
+        val wakeBlock = content.substringAfter("match /wakeup_pings/{pingId}").substringBefore("match /")
+        assertTrue(
+            "wakeup_pings allow create must be restricted to isAdmin()",
+            wakeBlock.contains("allow create: if isAdmin()") &&
+                !wakeBlock.contains("allow create: if isSignedIn()")
+        )
+    }
 }
+

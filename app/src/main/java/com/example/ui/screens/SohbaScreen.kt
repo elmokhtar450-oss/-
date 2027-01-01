@@ -56,8 +56,6 @@ fun SohbaScreen(
     val incomingReminders by (cloudVm?.incomingReminders?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val sentReminders by (cloudVm?.sentReminders?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val incomingWakeupPings by (cloudVm?.incomingWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
-    val sentWakeupPings by (cloudVm?.sentWakeupPings?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
-    val fajrWakeups by (cloudVm?.fajrWakeups?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val khatmahMeta by (cloudVm?.khatmahMeta?.collectAsState() ?: remember { mutableStateOf(CloudKhatmahMeta()) })
     val khatmahJuzMap by (cloudVm?.khatmahJuzMap?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
     val cooldownMap by (cloudVm?.reminderCooldownMap?.collectAsState() ?: remember { mutableStateOf(emptyMap()) })
@@ -65,8 +63,6 @@ fun SohbaScreen(
     val tick by vm.tick.collectAsState()
     val todayDate by vm.todayDateKey.collectAsState()
     val nowMin = remember(tick) { com.example.notifications.FajrWakeHelper.currentMinutesOfDay() }
-    val isFajrOpen = remember(schedule, nowMin) { com.example.notifications.FajrWakeHelper.isFajrWakeWindowActive(schedule, nowMin) }
-    val fajrWindowText = remember(schedule, nowMin) { com.example.notifications.FajrWakeHelper.windowStatusLabel(schedule, nowMin) }
     val myUid = cloudVm?.uid.orEmpty()
 
     var section by remember { mutableIntStateOf(0) }
@@ -148,19 +144,11 @@ fun SohbaScreen(
                 incomingReminders = incomingReminders,
                 sentReminders = sentReminders,
                 incomingWakeupPings = incomingWakeupPings,
-                sentWakeupPings = sentWakeupPings,
-                fajrWakeups = fajrWakeups,
                 today = todayDate,
-                isFajrOpen = isFajrOpen,
-                fajrWindowText = fajrWindowText,
                 cooldownMap = cooldownMap,
                 searchQuery = searchQuery,
                 onSearchChange = { searchQuery = it },
                 onRemindMember = { reminderTarget = it },
-                onSendWakeupPing = { member ->
-                    cloudVm?.sendWakeupPing(member, isFajrWindowOpen = isFajrOpen)
-                },
-                onFajrClosedHint = { vm.showToast("زر «أنت صاحي؟» يُفتح قبل أذان الفجر بنص ساعة • $fajrWindowText") },
                 onReplyWakeupPing = { ping, status ->
                     cloudVm?.replyWakeupPing(ping, status) {
                         vm.logPrayerByKey("fajr")
@@ -432,17 +420,11 @@ private fun WorldwideSohbaDirectoryTab(
     incomingReminders: List<CloudPrayerReminder>,
     sentReminders: List<CloudPrayerReminder>,
     incomingWakeupPings: List<CloudWakeupPing>,
-    sentWakeupPings: List<CloudWakeupPing>,
-    fajrWakeups: List<CloudFajrWakeup>,
     today: String,
-    isFajrOpen: Boolean,
-    fajrWindowText: String,
     cooldownMap: Map<String, Long>,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     onRemindMember: (CloudSohbaMember) -> Unit,
-    onSendWakeupPing: (CloudSohbaMember) -> Unit,
-    onFajrClosedHint: () -> Unit,
     onReplyWakeupPing: (CloudWakeupPing, String) -> Unit,
     onAcknowledgePrayed: (CloudPrayerReminder) -> Unit
 ) {
@@ -705,59 +687,15 @@ private fun WorldwideSohbaDirectoryTab(
                     }
 
                     if (!isMe && m.activeAccount) {
-                        val memberAwakeToday = m.hasPrayedToday("fajr", today) ||
-                            fajrWakeups.any {
-                                it.userId == m.userId && it.dateKey == today &&
-                                    (it.status == "prayed" || it.message.contains("خلاص صحي"))
-                            } ||
-                            sentWakeupPings.any {
-                                it.receiverUid == m.userId && it.dateKey == today &&
-                                    it.status in listOf("awake", "prayed")
-                            }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FilledTonalButton(
+                            onClick = { onRemindMember(m) },
+                            enabled = !onCooldown,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("remind_member_${m.userId}")
                         ) {
-                            FilledTonalButton(
-                                onClick = { onRemindMember(m) },
-                                enabled = !onCooldown,
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("remind_member_${m.userId}")
-                            ) {
-                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (onCooldown) "تم الإرسال" else "تذكير بصلاة", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                            when {
-                                memberAwakeToday -> OutlinedButton(
-                                    onClick = {},
-                                    enabled = false,
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wakeup_done_member_${m.userId}")
-                                ) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = MosqueEmerald)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("خلاص صحي ✓", style = MaterialTheme.typography.labelMedium, color = MosqueEmerald, maxLines = 1)
-                                }
-                                !isFajrOpen -> OutlinedButton(
-                                    onClick = onFajrClosedHint,
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wakeup_locked_member_${m.userId}")
-                                ) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("الفجر فقط", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                }
-                                else -> OutlinedButton(
-                                    onClick = { onSendWakeupPing(m) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wakeup_ping_member_${m.userId}")
-                                ) {
-                                    Icon(Icons.Rounded.WbTwilight, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("أنت صاحي؟", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                }
-                            }
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (onCooldown) "تم إرسال التذكير ✓" else "تذكير بصلاة", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
 
@@ -796,47 +734,6 @@ private fun WorldwideSohbaDirectoryTab(
             }
         }
 
-        // Live "مين صاحي؟" Sent Pings & Replies
-        if (sentWakeupPings.isNotEmpty()) {
-            item(key = "sent_wake_hdr") {
-                Spacer(Modifier.height(6.dp))
-                SectionHeader(title = "ردود «مين صاحي؟» المباشرة")
-            }
-            items(sentWakeupPings.take(10), key = { "sent_wake_${it.id}" }) { ping ->
-                val (badgeLabel, badgeColor, icon) = when (ping.status) {
-                    "awake" -> Triple("صاحي ☀️", MaterialTheme.colorScheme.primary, Icons.Rounded.WbSunny)
-                    "prayed" -> Triple("صلّى ✓", MosqueEmerald, Icons.Rounded.CheckCircle)
-                    "sleeping" -> Triple("نايم 😴", MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.Bedtime)
-                    else -> Triple("بانتظار الرد", StreakGold, Icons.Rounded.Schedule)
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(icon, contentDescription = badgeLabel, tint = badgeColor)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "إلى ${ping.receiverName}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(ping.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        PillTag(
-                            text = badgeLabel,
-                            containerColor = badgeColor.copy(alpha = 0.16f),
-                            contentColor = badgeColor
-                        )
-                    }
-                }
-            }
-        }
 
         // Sent Reminders Log (Live Status!)
         if (sentReminders.isNotEmpty()) {

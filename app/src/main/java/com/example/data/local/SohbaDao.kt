@@ -41,6 +41,9 @@ interface SohbaDao {
     @Query("UPDATE adhkar_items SET currentCount = 0 WHERE categoryKey = :categoryKey")
     suspend fun resetAdhkarCategory(categoryKey: String)
 
+    @Query("SELECT * FROM adhkar_items ORDER BY categoryKey, id")
+    suspend fun getAllAdhkarOnce(): List<AdhkarItemEntity>
+
     @Query("SELECT COUNT(*) FROM adhkar_items")
     suspend fun countAdhkar(): Int
 
