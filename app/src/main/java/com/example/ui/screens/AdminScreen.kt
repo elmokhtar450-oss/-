@@ -92,7 +92,9 @@ fun AdminScreen(
     val uniqueAdhkarCount = remember(adhkar, cloudGlobalAdhkar) {
         SeedData.AdhkarNormalizer.deduplicate(cloudGlobalAdhkar.map { it.entity } + adhkar).size
     }
-    val isLiveCloudAdmin = cloudVm?.isCloudAdmin == true
+    val isLiveCloudAdmin by (cloudVm?.isCloudAdminState?.collectAsState() ?: remember { mutableStateOf(false) })
+    val isPrimaryCloudAdmin = cloudVm?.isPrimaryCloudAdmin == true
+    val adminUids by (cloudVm?.adminUids?.collectAsState() ?: remember { mutableStateOf(emptySet()) })
     val currentGoogleEmail = cloudVm?.userEmail.orEmpty()
 
     val allQuestions by vm.allQuestions.collectAsState()
@@ -316,7 +318,7 @@ fun AdminScreen(
                                     )
                                     Text(
                                         if (isLiveCloudAdmin) "مزامنة عالمية مفعّلة ✓ كل تعديل هنا يظهر فوراً في كل هاتف حول العالم"
-                                        else "وضع محلي حالياً — سجّل دخولك بحساب المشرف الأساسي (Google) لتفعيل المزامنة العالمية لكل الهواتف",
+                                        else "وضع محلي حالياً — يقدر المشرف الأساسي يفعّل حسابك مرة واحدة من تبويب «الحسابات» لتشتغل المزامنة العالمية لكل الهواتف",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -690,7 +692,7 @@ fun AdminScreen(
                                     ) {
                                         Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                                         Text(
-                                            "تنبيه: لتشغيل المنبه الفوري على هواتف المستخدمين وإرسال نداء «أنت صاحي؟» يجب تسجيل الدخول بحساب جوجل المعتمد للمشرف (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}).",
+                                            "تنبيه: لتشغيل المنبه الفوري على هواتف المستخدمين وإرسال نداء «أنت صاحي؟» يجب أن يكون حسابك مفعّلاً كمشرف عالمي من حساب المشرف الأساسي (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) في تبويب «الحسابات».",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onErrorContainer
                                         )
@@ -1057,7 +1059,7 @@ fun AdminScreen(
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth().testTag("admin_users_search")
                                     )
-                                    if (isLiveCloudAdmin) {
+                                    if (isPrimaryCloudAdmin) {
                                         Button(
                                             onClick = { showPurgeAllDialog = true },
                                             enabled = !cloudUsersLoading,
@@ -1089,10 +1091,10 @@ fun AdminScreen(
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                                            Text("لازم تسجل بحساب جوجل المعتمد للمطور", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.error)
+                                            Text("الحساب ده لسه مش مفعّل كمشرف عالمي", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.error)
                                         }
                                         Text(
-                                            "الحساب الحالي على الجهاز: ${currentGoogleEmail.ifBlank { "غير مسجل بحساب Google" }}\nعشان تظهرلك كل الحسابات العالمية بمعلوماتها الكاملة وتقدر تحظر أو تفك الحظر، ادخل بالتطبيق بحساب Google المعتمد:\nelmokhtar450@gmail.com",
+                                            "الحساب الحالي على الجهاز: ${currentGoogleEmail.ifBlank { "غير مسجل بحساب Google" }}\nعشان المزامنة العالمية تشتغل على الحساب ده بأمان من غير ما تشارك إيميلك، افتح التطبيق بحساب المشرف الأساسي:\nelmokhtar450@gmail.com\nوادخل تبويب «الحسابات» واضغط «تفعيل مشرف عالمي» جنب الحساب ده مرة واحدة فقط.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onErrorContainer
                                         )
@@ -1135,8 +1137,9 @@ fun AdminScreen(
                             items(filteredUsers, key = { "world_u_${it.userId.ifBlank { it.id }}" }) { u ->
                                 val targetUid = u.userId.ifBlank { u.id }
                                 val isFemale = u.gender == "female"
-                                val isAdminAccount = u.email.equals(com.example.data.cloud.CloudConstants.ADMIN_BOOTSTRAP_EMAIL, ignoreCase = true) ||
-                                    targetUid == cloudVm?.uid
+                                val isPrimaryOwnerAccount = u.email.equals(com.example.data.cloud.CloudConstants.ADMIN_BOOTSTRAP_EMAIL, ignoreCase = true)
+                                val isPromotedGlobalAdmin = targetUid in adminUids
+                                val isAdminAccount = isPrimaryOwnerAccount || isPromotedGlobalAdmin || targetUid == cloudVm?.uid
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),
                                     color = if (u.activeAccount) MaterialTheme.colorScheme.surfaceContainerLowest else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
@@ -1156,6 +1159,13 @@ fun AdminScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                if (isPrimaryOwnerAccount || isPromotedGlobalAdmin) {
+                                                    PillTag(
+                                                        text = if (isPrimaryOwnerAccount) "المشرف الأساسي" else "مشرف عالمي ✓",
+                                                        containerColor = StreakGold.copy(alpha = 0.25f),
+                                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
                                                 PillTag(
                                                     text = if (isFemale) "أنثى" else "ذكر",
                                                     containerColor = if (isFemale) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
@@ -1268,6 +1278,37 @@ fun AdminScreen(
                                                 Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("فك الحظر", fontWeight = FontWeight.Bold, maxLines = 1)
+                                            }
+                                        }
+                                        if (isPrimaryCloudAdmin && !isPrimaryOwnerAccount && targetUid != cloudVm?.uid) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val label = u.displayName.ifBlank { u.email.ifBlank { "العضو" } }
+                                                    if (isPromotedGlobalAdmin) {
+                                                        cloudVm?.adminRevokeGlobalAdmin(targetUid, label)
+                                                    } else {
+                                                        cloudVm?.adminGrantGlobalAdmin(targetUid, u.email, label)
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    contentColor = if (isPromotedGlobalAdmin) MaterialTheme.colorScheme.error else MosqueEmerald
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_toggle_global_admin_$targetUid")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isPromotedGlobalAdmin) Icons.Rounded.RemoveModerator else Icons.Rounded.VerifiedUser,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (isPromotedGlobalAdmin) "إلغاء الإشراف العالمي" else "تفعيل كمشرف عالمي (مزامنة كاملة)",
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
                                             }
                                         }
                                     }
@@ -1821,7 +1862,7 @@ fun AdminScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        "لإرسال الرسالة كإشعار لكل المستخدمين حول العالم، تأكد من تسجيل الدخول بحساب المطور: ${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}",
+                                        "لإرسال الرسالة كإشعار لكل المستخدمين حول العالم، فعّل الحساب كمشرف عالمي من حساب المشرف الأساسي (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) في تبويب «الحسابات».",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.padding(12.dp)

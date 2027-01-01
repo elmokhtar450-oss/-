@@ -464,7 +464,8 @@ class MainActivity : ComponentActivity() {
                             }
                             var dismissedOptionalUpdateKey by remember { mutableStateOf<String?>(null) }
                             var adminBypassedUpdateKey by remember { mutableStateOf<String?>(null) }
-                            val isAdminEditing = cloudVm.isCloudAdmin && subScreen == SubScreen.Admin
+                            val isLiveCloudAdmin by cloudVm.isCloudAdminState.collectAsState()
+                            val isAdminEditing = isLiveCloudAdmin && subScreen == SubScreen.Admin
                             val shouldShowUpdateGate = updateRequired &&
                                 !isAdminEditing &&
                                 adminBypassedUpdateKey != policyKey &&
@@ -492,7 +493,7 @@ class MainActivity : ComponentActivity() {
                                         policy = updatePolicy,
                                         installedVersionName = BuildConfig.VERSION_NAME,
                                         installedVersionCode = BuildConfig.VERSION_CODE,
-                                        isAdmin = cloudVm.isCloudAdmin,
+                                        isAdmin = isLiveCloudAdmin,
                                         onOpenUrlFailed = {
                                             vm.showToast("تعذر فتح رابط المتجر — تأكد من تثبيت المتجر أو تجربة رابط آخر")
                                         },

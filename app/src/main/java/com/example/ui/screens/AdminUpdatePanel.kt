@@ -199,9 +199,9 @@ fun AdminUpdatePanel(
                         )
                         Text(
                             if (activeEmail.isBlank()) {
-                                "أنت داخل بدون حساب Google. لازم تسجّل دخولك بحساب المطور (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) عشان زر «نشر» يشتغل."
+                                "أنت داخل بدون حساب Google. سجّل بحساب Google وبعدها المشرف الأساسي (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) يفعّل لك «الإشراف العالمي» مرة واحدة من تبويب «الحسابات»."
                             } else {
-                                "الحساب الحالي: $activeEmail\nلازم تسجّل بحساب جوجل المعتمد للمطور: ${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}"
+                                "الحساب الحالي: $activeEmail\nهذا الحساب غير مفعّل كمشرف عالمي بعد. يقدر المشرف الأساسي (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) يفعّله مرة واحدة من تبويب «الحسابات» ليعمل النشر العالمي مباشرةً."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer

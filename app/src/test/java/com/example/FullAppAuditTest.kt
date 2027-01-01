@@ -524,6 +524,30 @@ class FullAppAuditTest {
             userSchema.contains("'avatarIndex'")
         )
     }
+
+    @Test
+    fun `firestore rules restrict admins registry writes to primary admin only`() {
+        val rulesFile = java.io.File("firestore.rules").takeIf { it.exists() }
+            ?: java.io.File("../firestore.rules")
+        assertTrue("firestore.rules must exist", rulesFile.exists())
+        val content = rulesFile.readText()
+        val adminsBlock = content.substringAfter("match /admins/{userId}").substringBefore("match /")
+        assertTrue(
+            "admins create/update must require isPrimaryAdmin()",
+            adminsBlock.contains("allow create, update: if isPrimaryAdmin()")
+        )
+        assertTrue(
+            "admins delete must require isPrimaryAdmin()",
+            adminsBlock.contains("allow delete: if isPrimaryAdmin()")
+        )
+        assertTrue(
+            "admins rules must never allow arbitrary signed-in users to self-promote",
+            !adminsBlock.contains("allow create: if isSignedIn()") &&
+                !adminsBlock.contains("allow create, update: if isSignedIn()") &&
+                !adminsBlock.contains("password") &&
+                !adminsBlock.contains("secret")
+        )
+    }
 }
 
 

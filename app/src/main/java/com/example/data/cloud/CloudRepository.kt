@@ -1352,4 +1352,56 @@ class CloudRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    fun observeIsAdminDoc(uid: String): Flow<Boolean> {
+        if (uid.isBlank()) return kotlinx.coroutines.flow.flowOf(false)
+        return db.document("admins/$uid").snapshots()
+            .map { it.exists() }
+            .catch { emit(false) }
+    }
+
+    fun observeAdminUids(): Flow<Set<String>> {
+        return db.collection("admins").snapshots()
+            .map { qs -> qs.documents.map { it.id }.toSet() }
+            .catch { emit(emptySet()) }
+    }
+
+    suspend fun adminGrantGlobalAdmin(
+        targetUid: String,
+        targetEmail: String,
+        grantedByUid: String
+    ): Result<Unit> {
+        if (targetUid.isBlank()) return Result.failure(IllegalArgumentException("Missing userId"))
+        val path = "admins/$targetUid"
+        return try {
+            db.document(path).set(
+                mapOf(
+                    "role" to "global_admin",
+                    "email" to targetEmail.trim().take(120),
+                    "grantedBy" to grantedByUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminRevokeGlobalAdmin(targetUid: String): Result<Unit> {
+        if (targetUid.isBlank()) return Result.failure(IllegalArgumentException("Missing userId"))
+        val path = "admins/$targetUid"
+        return try {
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }

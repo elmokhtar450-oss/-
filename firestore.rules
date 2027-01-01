@@ -11,12 +11,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isPrimaryAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'elmokhtar450@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.email == 'elmokhtar450@gmail.com'
-          && request.auth.token.email_verified == true)
-        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isPrimaryAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function isValidTimestamp(val) {
@@ -113,11 +116,17 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Admin registry
+    // Admin registry (only verified primary admin can grant or revoke global cloud admins)
     match /admins/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isPrimaryAdmin()
+        && request.resource.data.keys().hasOnly(['role', 'email', 'grantedBy', 'updatedAt'])
+        && request.resource.data.role == 'global_admin'
+        && (!('email' in request.resource.data) || isBoundedString(request.resource.data.email, 0, 120))
+        && request.resource.data.grantedBy == request.auth.uid
+        && (!('updatedAt' in request.resource.data) || isValidTimestamp(request.resource.data.updatedAt));
+      allow delete: if isPrimaryAdmin();
     }
 
     // Live global app config (texts, links, whatsapp, etc.)

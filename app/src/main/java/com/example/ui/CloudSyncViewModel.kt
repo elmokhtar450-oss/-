@@ -29,8 +29,27 @@ class CloudSyncViewModel(
     val userDisplayFallback: String
         get() = try { Firebase.auth.currentUser?.displayName.orEmpty() } catch (_: Throwable) { "" }
 
-    val isCloudAdmin: Boolean
+    val isPrimaryCloudAdmin: Boolean
         get() = CloudAuthHelper.isCurrentUserAdmin()
+
+    val isCloudAdminState: StateFlow<Boolean> =
+        if (isPrimaryCloudAdmin) {
+            MutableStateFlow(true)
+        } else {
+            repo.observeIsAdminDoc(uid)
+                .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        }
+
+    val isCloudAdmin: Boolean
+        get() = isPrimaryCloudAdmin || isCloudAdminState.value
+
+    val adminUids: StateFlow<Set<String>> =
+        if (isPrimaryCloudAdmin) {
+            repo.observeAdminUids()
+                .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+        } else {
+            MutableStateFlow(emptySet())
+        }
 
     val userProfile: StateFlow<CloudUserProfile?> = repo.observeUserProfile(uid)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -50,14 +69,18 @@ class CloudSyncViewModel(
     private val _adminUsersOverride = MutableStateFlow<List<CloudUserProfile>?>(null)
 
     private val liveAdminUsers: StateFlow<List<CloudUserProfile>> =
-        if (isCloudAdmin) {
-            repo.observeAllUserProfilesForAdmin(
-                onSuccess = { _adminUsersError.value = null },
-                onError = { e -> _adminUsersError.value = friendlyCloudErrorAr(e) }
-            ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-        } else {
-            MutableStateFlow(emptyList())
-        }
+        isCloudAdminState
+            .flatMapLatest { allowed ->
+                if (allowed) {
+                    repo.observeAllUserProfilesForAdmin(
+                        onSuccess = { _adminUsersError.value = null },
+                        onError = { e -> _adminUsersError.value = friendlyCloudErrorAr(e) }
+                    )
+                } else {
+                    flowOf(emptyList())
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val adminUsers: StateFlow<List<CloudUserProfile>> =
         combine(liveAdminUsers, _adminUsersOverride) { live, manual ->
@@ -67,7 +90,7 @@ class CloudSyncViewModel(
     fun reloadAdminUsers() {
         if (!isCloudAdmin) {
             _adminUsersError.value =
-                "لإظهار البيانات الكاملة وحظر الحسابات العالمية، يجب تسجيل الدخول بحساب جوجل المعتمد للمطور (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL})."
+                "هذا الحساب غير مفعّل كمشرف عالمي بعد. يقدر المشرف الأساسي (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL}) يفعّله مرة واحدة من تبويب «الحسابات»."
             return
         }
         viewModelScope.launch {
@@ -187,14 +210,18 @@ class CloudSyncViewModel(
     private val _adminQuizAttemptsOverride = MutableStateFlow<List<CloudQuizAttempt>?>(null)
 
     private val liveAdminQuizAttempts: StateFlow<List<CloudQuizAttempt>> =
-        if (isCloudAdmin) {
-            repo.observeAllQuizAttemptsForAdmin(
-                onSuccess = { _adminQuizAttemptsError.value = null },
-                onError = { e -> _adminQuizAttemptsError.value = friendlyCloudErrorAr(e) }
-            ).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-        } else {
-            MutableStateFlow(emptyList())
-        }
+        isCloudAdminState
+            .flatMapLatest { allowed ->
+                if (allowed) {
+                    repo.observeAllQuizAttemptsForAdmin(
+                        onSuccess = { _adminQuizAttemptsError.value = null },
+                        onError = { e -> _adminQuizAttemptsError.value = friendlyCloudErrorAr(e) }
+                    )
+                } else {
+                    flowOf(emptyList())
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val adminQuizAttempts: StateFlow<List<CloudQuizAttempt>> =
         combine(liveAdminQuizAttempts, _adminQuizAttemptsOverride) { live, manual ->
@@ -208,7 +235,7 @@ class CloudSyncViewModel(
     fun reloadAdminQuizAttempts() {
         if (!isCloudAdmin) {
             _adminQuizAttemptsError.value =
-                "لعرض سجل مسابقات جميع المستخدمين، يجب تسجيل الدخول بحساب المطور (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL})."
+                "لعرض سجل مسابقات جميع المستخدمين، يجب تفعيل الحساب كمشرف عالمي من حساب المشرف الأساسي (${CloudConstants.ADMIN_BOOTSTRAP_EMAIL})."
             return
         }
         viewModelScope.launch {
@@ -254,12 +281,11 @@ class CloudSyncViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val adminAllWakeupPings: StateFlow<List<CloudWakeupPing>> =
-        if (isCloudAdmin) {
-            repo.observeAllWakeupPingsForAdmin()
-                .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-        } else {
-            MutableStateFlow(emptyList())
-        }
+        isCloudAdminState
+            .flatMapLatest { allowed ->
+                if (allowed) repo.observeAllWakeupPingsForAdmin() else flowOf(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val pendingWakeupPings: StateFlow<List<CloudWakeupPing>> = incomingWakeupPings
         .map { list -> list.filter { it.status == "pending" } }
@@ -1151,9 +1177,37 @@ class CloudSyncViewModel(
         }
     }
 
+    fun adminGrantGlobalAdmin(targetUid: String, targetEmail: String, targetName: String) {
+        if (!isPrimaryCloudAdmin) {
+            _feedbackMessage.value = "منح صلاحية الإشراف العالمي متاح للمشرف الأساسي فقط"
+            return
+        }
+        if (targetUid.isBlank()) return
+        viewModelScope.launch {
+            val res = repo.adminGrantGlobalAdmin(targetUid, targetEmail, uid)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم تفعيل المزامنة العالمية لحساب $targetName ✓"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
+    fun adminRevokeGlobalAdmin(targetUid: String, targetName: String) {
+        if (!isPrimaryCloudAdmin) {
+            _feedbackMessage.value = "إلغاء صلاحية الإشراف العالمي متاح للمشرف الأساسي فقط"
+            return
+        }
+        if (targetUid.isBlank()) return
+        viewModelScope.launch {
+            val res = repo.adminRevokeGlobalAdmin(targetUid)
+            _feedbackMessage.value = if (res.isSuccess) {
+                "تم إلغاء الإشراف العالمي عن حساب $targetName"
+            } else friendlyCloudErrorAr(res.exceptionOrNull()!!)
+        }
+    }
+
     fun adminDeleteAllNonAdminUsers(onDone: () -> Unit = {}) {
-        if (!isCloudAdmin) {
-            _feedbackMessage.value = "يجب تسجيل الدخول بحساب المشرف الأساسي أولاً"
+        if (!isPrimaryCloudAdmin) {
+            _feedbackMessage.value = "حذف جميع الحسابات متاح للمشرف الأساسي فقط"
             return
         }
         viewModelScope.launch {
